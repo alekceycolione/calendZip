@@ -1,8 +1,14 @@
 /**
  * Exporta uma entrada (postagem) para JSON e dispara o download no browser.
  *
- * O JSON contém TODOS os campos da entrada, com `exportadoEm` e `schema`
- * para rastreabilidade.
+ * O JSON contém TODOS os 22 campos da tabela `entradas`, com `exportadoEm`
+ * e `schema` para rastreabilidade.
+ *
+ * Mudanças por versão:
+ * - 1.0 — versão original (incluia `legenda_final` e `slides_json`).
+ * - 1.1 — colunas `legenda_final` e `slides_json` removidas (migration 0014);
+ *         `briefing` adicionado (migration 0013); `horario_sugerido` já presente.
+ *         Total de campos no `payload.entrada`: 22.
  *
  * Uso: client-side only (precisa de `document` para o download).
  *
@@ -22,7 +28,7 @@ export type EntradaExportavel = {
   [key: string]: unknown
 }
 
-const SCHEMA_VERSION = '1.0'
+const SCHEMA_VERSION = '1.1'
 
 function slugDoTema(tema: unknown): string {
   if (typeof tema !== 'string' || tema.trim().length === 0) return 'sem-tema'
