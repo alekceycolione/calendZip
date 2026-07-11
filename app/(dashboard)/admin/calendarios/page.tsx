@@ -2,6 +2,7 @@ import { getCalendarioAdmin } from '@/app/actions/calendario'
 import { SelectCliente } from '@/components/select-cliente'
 import { CalendarioCliente } from '@/components/calendario-cliente'
 import { CalendarioViewToggle, type ViewMode } from '@/components/calendario-view-toggle'
+import { ExcluirCalendarioButton } from '@/components/excluir-calendario-button'
 import { AlertCircle } from 'lucide-react'
 import { getSelectedClienteServer } from '@/lib/utils-cliente.server'
 
@@ -69,6 +70,11 @@ export default async function AdminCalendariosPage({
                   </p>
                 </div>
                 <CalendarioViewToggle value={view} />
+                <ExcluirCalendarioButton
+                  calendarioId={selectedCalendario.id}
+                  titulo={selectedCalendario.titulo}
+                  nomeCliente={selectedCalendario.clientes?.nome || 'N/A'}
+                />
               </div>
 
               <CalendarioCliente

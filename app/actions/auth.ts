@@ -2,7 +2,8 @@
 
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
-import { createClient } from '@/lib/supabase/server'
+import { createClient, createAdminClient } from '@/lib/supabase/server'
+import { getProfile } from '@/lib/auth'
 
 export async function login(prevState: unknown, formData: FormData) {
   const supabase = await createClient()
@@ -73,3 +74,59 @@ export async function resetPassword(prevState: unknown, formData: FormData) {
 
   return { success: true, message: 'E-mail de redefinição enviado.' }
 }
+
+export async function atualizarPerfilProprio(nome: string) {
+  const { profile } = await getProfile()
+  const nomeTrim = nome.trim()
+
+  if (!nomeTrim || nomeTrim.length < 2) {
+    return { error: 'O nome deve ter pelo menos 2 caracteres.' }
+  }
+
+  if (nomeTrim.length > 100) {
+    return { error: 'O nome deve ter no máximo 100 caracteres.' }
+  }
+
+  // Usa admin client para contornar RLS (clientes não podem UPDATE em usuarios)
+  const admin = await createAdminClient()
+
+  const { error } = await admin
+    .from('usuarios')
+    .update({ nome: nomeTrim })
+    .eq('id', profile.id)
+
+  if (error) {
+    return { error: 'Erro ao atualizar nome: ' + error.message }
+  }
+
+  // Atualiza os metadados do auth.users também
+  await admin.auth.admin.updateUserById(profile.id, {
+    user_metadata: { nome: nomeTrim },
+  })
+
+  revalidatePath('/', 'layout')
+  return { success: true, message: 'Nome atualizado com sucesso.' }
+}
+
+export async function alterarSenhaPropria(senha: string, confirmarSenha: string) {
+  await getProfile() // garante que está autenticado
+
+  if (!senha || senha.length < 6) {
+    return { error: 'A senha deve ter pelo menos 6 caracteres.' }
+  }
+
+  if (senha !== confirmarSenha) {
+    return { error: 'As senhas não coincidem.' }
+  }
+
+  const supabase = await createClient()
+
+  const { error } = await supabase.auth.updateUser({ password: senha })
+
+  if (error) {
+    return { error: 'Erro ao alterar senha: ' + error.message }
+  }
+
+  return { success: true, message: 'Senha alterada com sucesso.' }
+}
+

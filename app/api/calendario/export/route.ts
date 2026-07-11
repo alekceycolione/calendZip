@@ -15,8 +15,11 @@ type EntradaRow = {
   formato: string | null
   gancho: string | null
   legenda: string | null
+  briefing: string | null
   cta: string | null
   compliance: string | null
+  hashtags: string | null
+  horario_sugerido: string | null
   status: string
   imagens: string[]
 }
@@ -32,8 +35,11 @@ function buildXlsx(entradas: EntradaRow[]): ArrayBuffer {
     Formato: e.formato,
     Gancho: e.gancho,
     'Legenda Completa': e.legenda,
+    Briefing: e.briefing ?? '',
     CTA: e.cta,
     Compliance: e.compliance,
+    Hashtags: e.hashtags ?? '',
+    'Horário Sugerido': e.horario_sugerido ? e.horario_sugerido.slice(0, 5) : '',
     Status: e.status,
   }))
 

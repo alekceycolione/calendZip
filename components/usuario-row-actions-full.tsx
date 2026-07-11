@@ -161,7 +161,7 @@ export function UsuarioRowActionsFull({
               <Input
                 id="edit_nome_usuario"
                 value={nomeUsuario}
-                onChange={(e) => setNomeUsuario(e.target.value)}
+                onValueChange={setNomeUsuario}
                 required
               />
             </div>
@@ -172,7 +172,7 @@ export function UsuarioRowActionsFull({
                 id="edit_email"
                 type="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onValueChange={setEmail}
                 required
               />
             </div>
@@ -183,7 +183,7 @@ export function UsuarioRowActionsFull({
                 <Input
                   id="edit_nome_cliente"
                   value={nomeCliente}
-                  onChange={(e) => setNomeCliente(e.target.value)}
+                  onValueChange={setNomeCliente}
                   required
                 />
               </div>
@@ -198,7 +198,7 @@ export function UsuarioRowActionsFull({
                 type="text"
                 placeholder="Deixe em branco para manter a atual"
                 value={senha}
-                onChange={(e) => setSenha(e.target.value)}
+                onValueChange={setSenha}
               />
             </div>
 

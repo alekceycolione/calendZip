@@ -3,17 +3,40 @@ import { getProfile } from '@/lib/auth'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { FileSpreadsheet, Clock, Edit, CheckCircle, ArrowRight } from 'lucide-react'
+import { FileSpreadsheet, Clock, Edit, CheckCircle, ThumbsUp, ArrowRight, CalendarOff } from 'lucide-react'
 import Link from 'next/link'
 
 export default async function ClientePage() {
   const { profile } = await getProfile()
   const calendario = await getCalendarioDoCliente()
+
+  if (!calendario) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight text-foreground">Olá, {profile.nome}!</h1>
+          <p className="text-muted-foreground">
+            Acompanhe o andamento das postagens e as alterações recentes no seu calendário.
+          </p>
+        </div>
+        <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed bg-card p-12 text-center">
+          <CalendarOff className="h-10 w-10 text-muted-foreground/50" />
+          <h2 className="text-xl font-semibold">Seu calendário ainda não foi criado</h2>
+          <p className="max-w-md text-sm text-muted-foreground">
+            O administrador precisa importar a planilha (.xlsx) com as postagens para gerar o seu calendário.
+            Assim que o import for feito, você verá aqui as métricas e o histórico de postagens.
+          </p>
+        </div>
+      </div>
+    )
+  }
+
   const alteracoes = await listarAlteracoesDoCalendario(calendario.id)
 
   const total = calendario.entradas.length
   const planejado = calendario.entradas.filter((e) => e.status === 'planejado').length
   const alterado = calendario.entradas.filter((e) => e.status === 'alterado').length
+  const aprovado = calendario.entradas.filter((e) => e.status === 'aprovado').length
   const publicado = calendario.entradas.filter((e) => e.status === 'publicado').length
   const porcentagemPublicado = total > 0 ? Math.round((publicado / total) * 100) : 0
 
@@ -35,7 +58,7 @@ export default async function ClientePage() {
       </div>
 
       {/* Cards de Métricas */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <MetricCard
           title="Total de Posts"
           value={total}
@@ -50,6 +73,11 @@ export default async function ClientePage() {
           title="Ajustes Solicitados"
           value={alterado}
           icon={<Edit className="h-5 w-5" />}
+        />
+        <MetricCard
+          title="Aprovados por mim"
+          value={aprovado}
+          icon={<ThumbsUp className="h-5 w-5" />}
         />
         <MetricCard
           title="Posts Publicados"

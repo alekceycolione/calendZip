@@ -99,7 +99,7 @@ function AtualizarSenhaContent() {
           required
           placeholder="••••••••"
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
+          onValueChange={setPassword}
           disabled={isPending}
         />
       </div>
@@ -112,7 +112,7 @@ function AtualizarSenhaContent() {
           required
           placeholder="••••••••"
           value={confirmPassword}
-          onChange={(e) => setConfirmPassword(e.target.value)}
+          onValueChange={setConfirmPassword}
           disabled={isPending}
         />
       </div>

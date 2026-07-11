@@ -1,3 +1,10 @@
+export type Slide = {
+  numero: number
+  titulo?: string
+  texto: string
+  visual?: string
+}
+
 export type Database = {
   public: {
     Tables: {
@@ -100,10 +107,16 @@ export type Database = {
           formato: string | null
           gancho: string | null
           legenda: string | null
+          briefing: string | null
           cta: string | null
           compliance: string | null
-          status: 'planejado' | 'alterado' | 'publicado'
+          status: 'planejado' | 'alterado' | 'publicado' | 'aprovado'
           imagens: string[]
+          legenda_final: string | null
+          hashtags: string | null
+          slides_json: Slide[]
+          video_path: string | null
+          horario_sugerido: string | null
           created_at: string
           updated_at: string
         }
@@ -120,10 +133,16 @@ export type Database = {
           formato?: string | null
           gancho?: string | null
           legenda?: string | null
+          briefing?: string | null
           cta?: string | null
           compliance?: string | null
-          status?: 'planejado' | 'alterado' | 'publicado'
+          status?: 'planejado' | 'alterado' | 'publicado' | 'aprovado'
           imagens?: string[]
+          legenda_final?: string | null
+          hashtags?: string | null
+          slides_json?: Slide[]
+          video_path?: string | null
+          horario_sugerido?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -140,10 +159,16 @@ export type Database = {
           formato?: string | null
           gancho?: string | null
           legenda?: string | null
+          briefing?: string | null
           cta?: string | null
           compliance?: string | null
-          status?: 'planejado' | 'alterado' | 'publicado'
+          status?: 'planejado' | 'alterado' | 'publicado' | 'aprovado'
           imagens?: string[]
+          legenda_final?: string | null
+          hashtags?: string | null
+          slides_json?: Slide[]
+          video_path?: string | null
+          horario_sugerido?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -224,6 +249,34 @@ export type Database = {
             columns: ['alteracao_id']
             isOneToOne: false
             referencedRelation: 'alteracoes'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      eventos: {
+        Row: {
+          id: string
+          tipo: string
+          descricao: string
+          usuario_id: string | null
+          metadata: Record<string, unknown>
+          criado_em: string
+        }
+        Insert: {
+          id?: string
+          tipo: string
+          descricao: string
+          usuario_id?: string | null
+          metadata?: Record<string, unknown>
+          criado_em?: string
+        }
+        Update: never
+        Relationships: [
+          {
+            foreignKeyName: 'eventos_usuario_id_fkey'
+            columns: ['usuario_id']
+            isOneToOne: false
+            referencedRelation: 'usuarios'
             referencedColumns: ['id']
           }
         ]

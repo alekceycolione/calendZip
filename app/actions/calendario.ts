@@ -4,7 +4,8 @@ import { revalidatePath } from 'next/cache'
 import { createClient, createAdminClient } from '@/lib/supabase/server'
 import { getProfile, requireCliente, requireAdmin } from '@/lib/auth'
 import { extrairPathStorage } from '@/lib/utils-storage'
-import type { Database } from '@/lib/supabase/database.types'
+import { registrarEvento, registrarEventoAdmin } from '@/lib/events'
+import type { Database, Slide } from '@/lib/supabase/database.types'
 import type { AlteracaoComDetalhes } from '@/app/actions/admin'
 
 type Entrada = Database['public']['Tables']['entradas']['Row']
@@ -14,18 +15,31 @@ type AlteracaoPayload = {
   campos: Partial<Entrada>
 }
 
-export async function getCalendarioDoCliente(): Promise<CalendarioComEntradas> {
+export async function getCalendarioDoCliente(): Promise<CalendarioComEntradas | null> {
   const { profile } = await requireCliente()
   const supabase = await createClient()
+
+  // useClienteId pode ser null se a conta do cliente não foi vinculada
+  if (!profile.cliente_id) {
+    console.error('[getCalendarioDoCliente] profile sem cliente_id', profile.id)
+    return null
+  }
 
   const { data: calendario, error } = await supabase
     .from('calendarios')
     .select('*, entradas(*)')
-    .eq('cliente_id', profile.cliente_id!)
-    .single()
+    .eq('cliente_id', profile.cliente_id)
+    .maybeSingle()
 
-  if (error || !calendario) {
-    throw new Error('Calendário não encontrado.')
+  if (error) {
+    console.error('[getCalendarioDoCliente] Erro Supabase:', error)
+    return null
+  }
+
+  if (!calendario) {
+    // Caso comum: cliente foi criado mas o admin ainda não importou o xlsx.
+    // Não é um erro do sistema — apenas estado inicial.
+    return null
   }
 
   return calendario as unknown as CalendarioComEntradas
@@ -41,8 +55,8 @@ export type CalendarioComEntradas = {
 }
 
 export async function getCalendarioAdmin(): Promise<CalendarioComEntradas[]>
-export async function getCalendarioAdmin(calendarioId: string): Promise<CalendarioComEntradas>
-export async function getCalendarioAdmin(calendarioId?: string): Promise<CalendarioComEntradas | CalendarioComEntradas[]> {
+export async function getCalendarioAdmin(calendarioId: string): Promise<CalendarioComEntradas | null>
+export async function getCalendarioAdmin(calendarioId?: string): Promise<CalendarioComEntradas | CalendarioComEntradas[] | null> {
   await requireAdmin()
   const supabase = await createClient()
 
@@ -51,10 +65,16 @@ export async function getCalendarioAdmin(calendarioId?: string): Promise<Calenda
       .from('calendarios')
       .select('*, clientes(nome), entradas(*)')
       .eq('id', calendarioId)
-      .single()
+      .maybeSingle()
 
-    if (error || !data) {
-      throw new Error('Erro ao buscar calendário.')
+    if (error) {
+      console.error('[getCalendarioAdmin] Erro Supabase:', error)
+      return null
+    }
+
+    if (!data) {
+      console.warn(`[getCalendarioAdmin] Calendário não encontrado: ${calendarioId}`)
+      return null
     }
 
     return data as unknown as CalendarioComEntradas
@@ -65,7 +85,8 @@ export async function getCalendarioAdmin(calendarioId?: string): Promise<Calenda
     .select('*, clientes(nome), entradas(*)')
 
   if (error) {
-    throw new Error('Erro ao buscar calendários.')
+    console.error('[getCalendarioAdmin] Erro Supabase:', error)
+    return []
   }
 
   return (data || []) as unknown as CalendarioComEntradas[]
@@ -99,16 +120,21 @@ export async function salvarAlteracoes(alteracoes: AlteracaoPayload[]) {
       return { error: `Entrada ${alt.id} não encontrada.` }
     }
     if (profile.papel === 'cliente' && alt.campos.status) {
-      return { error: 'Cliente não pode alterar status.' }
+      // Cliente só pode marcar como 'aprovado' (ou manter o status atual)
+      const statusEnviado = alt.campos.status as string
+      if (statusEnviado !== 'aprovado' && statusEnviado !== atual.status) {
+        return {
+          error: 'Cliente só pode alterar o status para "aprovado".',
+        }
+      }
     }
   }
 
   // Prepara updates com updated_at
   const updates = alteracoes.map((alt) => {
     const atual = mapaAtuais.get(alt.id)!
-    const novoStatus = profile.papel === 'admin'
-      ? alt.campos.status || atual.status
-      : alt.campos.status || (atual.status === 'publicado' ? 'alterado' : 'alterado')
+    const novoStatus =
+      alt.campos.status !== undefined ? alt.campos.status : atual.status
 
     return {
       id: alt.id,
@@ -123,10 +149,16 @@ export async function salvarAlteracoes(alteracoes: AlteracaoPayload[]) {
       formato: alt.campos.formato ?? atual.formato,
       gancho: alt.campos.gancho ?? atual.gancho,
       legenda: alt.campos.legenda ?? atual.legenda,
+      briefing: alt.campos.briefing ?? atual.briefing,
       cta: alt.campos.cta ?? atual.cta,
       compliance: alt.campos.compliance ?? atual.compliance,
       status: novoStatus,
       imagens: alt.campos.imagens ?? atual.imagens,
+      video_path: alt.campos.video_path !== undefined ? alt.campos.video_path : atual.video_path,
+      horario_sugerido:
+        alt.campos.horario_sugerido !== undefined
+          ? alt.campos.horario_sugerido
+          : atual.horario_sugerido,
       updated_at: new Date().toISOString(),
     }
   })
@@ -224,12 +256,126 @@ export async function salvarAlteracoes(alteracoes: AlteracaoPayload[]) {
     if (notificacoesInserir.length > 0) {
       await supabaseAdmin.from('notificacoes').insert(notificacoesInserir)
     }
+
+    // Evento de sistema: cliente aprovou uma entrada.
+    // Útil para o admin ver no audit log sem precisar abrir o diff da entrada.
+    for (let i = 0; i < alteracoesInserir.length; i++) {
+      const inserida = alteracoesInserir[i]
+      if (inserida.diff.status?.para === 'aprovado') {
+        const entrada = mapaAtuais.get(inserida.entrada_id)
+        if (!entrada) continue
+        await registrarEvento({
+          tipo: 'entrada_aprovada',
+          descricao: `Postagem #${entrada.numero} "${entrada.tema || 'sem tema'}" aprovada por ${profile.nome}`,
+          usuarioId: user.id,
+          metadata: {
+            entrada_id: inserida.entrada_id,
+            calendario_id: entrada.calendario_id,
+            numero: entrada.numero,
+            data_post: entrada.data_post,
+            status_anterior: inserida.diff.status.de,
+          },
+        })
+      }
+    }
   }
 
   revalidatePath('/cliente')
   revalidatePath('/admin')
 
   return { success: true, salvas: alteracoesInserir.length }
+}
+
+export type PostCompletoPayload = {
+  legenda_final: string | null
+  hashtags: string | null
+  slides: Slide[]
+}
+
+/**
+ * Salva o "post completo" (legenda final, hashtags e descrição dos slides) de uma entrada.
+ * Restrito ao admin — é o admin que produz o post depois que o cliente ajusta o calendário.
+ * Registra evento no audit log (best-effort).
+ */
+export async function salvarPostCompleto(
+  entradaId: string,
+  payload: PostCompletoPayload
+): Promise<{ ok: true } | { error: string }> {
+  const { profile } = await requireAdmin()
+
+  if (!entradaId || typeof entradaId !== 'string') {
+    return { error: 'ID da entrada inválido.' }
+  }
+
+  if (!Array.isArray(payload.slides)) {
+    return { error: 'Lista de slides inválida.' }
+  }
+
+  // Validação de cada slide: numero e texto obrigatórios
+  for (let i = 0; i < payload.slides.length; i++) {
+    const s = payload.slides[i]
+    if (!s || typeof s !== 'object') {
+      return { error: `Slide ${i + 1} inválido.` }
+    }
+    if (typeof s.texto !== 'string') {
+      return { error: `Slide ${i + 1}: texto é obrigatório.` }
+    }
+    if (typeof s.numero !== 'number' || s.numero < 1) {
+      return { error: `Slide ${i + 1}: número é obrigatório.` }
+    }
+    if (s.titulo !== undefined && s.titulo !== null && typeof s.titulo !== 'string') {
+      return { error: `Slide ${i + 1}: título inválido.` }
+    }
+    if (s.visual !== undefined && s.visual !== null && typeof s.visual !== 'string') {
+      return { error: `Slide ${i + 1}: descrição visual inválida.` }
+    }
+  }
+
+  const hashtagsTrimmed = payload.hashtags?.trim() || null
+  const legendaTrimmed = payload.legenda_final?.trim() || null
+
+  const supabase = await createClient()
+
+  // Confirma que a entrada existe e pega calendario_id pro log
+  const { data: entrada, error: entradaErr } = await supabase
+    .from('entradas')
+    .select('id, numero, calendario_id')
+    .eq('id', entradaId)
+    .single()
+
+  if (entradaErr || !entrada) {
+    return { error: 'Entrada não encontrada.' }
+  }
+
+  const { error: updateErr } = await supabase
+    .from('entradas')
+    .update({
+      legenda_final: legendaTrimmed,
+      hashtags: hashtagsTrimmed,
+      slides_json: payload.slides,
+    })
+    .eq('id', entradaId)
+
+  if (updateErr) {
+    return { error: 'Erro ao salvar post: ' + updateErr.message }
+  }
+
+  await registrarEventoAdmin({
+    tipo: 'post_atualizado',
+    descricao: `Post #${entrada.numero} atualizado (${payload.slides.length} slide(s))`,
+    usuarioId: profile.id,
+    metadata: {
+      entrada_id: entradaId,
+      calendario_id: entrada.calendario_id,
+      total_slides: payload.slides.length,
+      tem_legenda: !!legendaTrimmed,
+      tem_hashtags: !!hashtagsTrimmed,
+    },
+  })
+
+  revalidatePath('/admin/calendarios')
+  revalidatePath('/cliente/calendario')
+  return { ok: true }
 }
 
 export async function marcarPublicado(entradaId: string, publicado: boolean) {
@@ -348,4 +494,131 @@ export async function listarAlteracoesDoCalendario(calendarioId: string): Promis
   }
 
   return (data || []) as unknown as AlteracaoComDetalhes[]
+}
+
+export async function excluirCalendario(
+  calendarioId: string
+): Promise<{ success: true } | { error: string }> {
+  const { profile } = await requireAdmin()
+
+  const supabase = await createClient()
+  const supabaseAdmin = await createAdminClient()
+
+  // Verifica se o calendário existe
+  const { data: calendario, error: calErr } = await supabase
+    .from('calendarios')
+    .select('id, titulo, cliente_id, clientes(nome)')
+    .eq('id', calendarioId)
+    .single()
+
+  if (calErr || !calendario) {
+    return { error: 'Calendário não encontrado.' }
+  }
+
+  // Busca entradas para limpar imagens do Storage
+  const { data: entradas } = await supabase
+    .from('entradas')
+    .select('imagens')
+    .eq('calendario_id', calendarioId)
+
+  // Limpa imagens do Storage (best-effort)
+  if (entradas && entradas.length > 0) {
+    const paths: string[] = []
+    for (const e of entradas) {
+      const imgs = e.imagens as string[] | null
+      if (imgs) {
+        for (const url of imgs) {
+          const p = extrairPathStorage(url)
+          if (p) paths.push(p)
+        }
+      }
+    }
+    if (paths.length > 0) {
+      await supabaseAdmin.storage.from('postagens').remove(paths)
+    }
+  }
+
+  // Exclui o calendário (CASCADE apaga entradas, alterações, notificações)
+  const { error: deleteErr } = await supabase
+    .from('calendarios')
+    .delete()
+    .eq('id', calendarioId)
+
+  if (deleteErr) {
+    return { error: 'Erro ao excluir calendário: ' + deleteErr.message }
+  }
+
+  const nomeCliente = (calendario as unknown as { clientes: { nome: string } | null }).clientes?.nome || 'N/A'
+
+  await registrarEventoAdmin({
+    tipo: 'calendario_excluido',
+    descricao: `Calendário "${calendario.titulo}" (cliente: ${nomeCliente}) excluído`,
+    usuarioId: profile.id,
+    metadata: {
+      calendario_id: calendarioId,
+      cliente_id: calendario.cliente_id,
+      titulo: calendario.titulo,
+      entradas_removidas: entradas?.length ?? 0,
+    },
+  })
+
+  revalidatePath('/admin/calendarios')
+  revalidatePath('/admin')
+  return { success: true }
+}
+
+export async function excluirEntrada(
+  entradaId: string
+): Promise<{ success: true } | { error: string }> {
+  const { profile } = await requireAdmin()
+  const supabase = await createClient()
+  const supabaseAdmin = await createAdminClient()
+
+  // Busca a entrada para verificar que existe e obter dados para o log
+  const { data: entrada, error: fetchErr } = await supabase
+    .from('entradas')
+    .select('id, numero, tema, data_post, calendario_id, imagens')
+    .eq('id', entradaId)
+    .single()
+
+  if (fetchErr || !entrada) {
+    return { error: 'Entrada não encontrada.' }
+  }
+
+  // Limpa imagens do Storage (best-effort)
+  const imgs = entrada.imagens as string[] | null
+  if (imgs && imgs.length > 0) {
+    const paths = imgs
+      .map(extrairPathStorage)
+      .filter((p): p is string => p !== null)
+    if (paths.length > 0) {
+      await supabaseAdmin.storage.from('postagens').remove(paths)
+    }
+  }
+
+  // Exclui a entrada (CASCADE apaga alterações e notificações associadas)
+  const { error: deleteErr } = await supabase
+    .from('entradas')
+    .delete()
+    .eq('id', entradaId)
+
+  if (deleteErr) {
+    return { error: 'Erro ao excluir postagem: ' + deleteErr.message }
+  }
+
+  await registrarEventoAdmin({
+    tipo: 'entrada_excluida',
+    descricao: `Postagem #${entrada.numero} "${entrada.tema || 'sem tema'}" excluída`,
+    usuarioId: profile.id,
+    metadata: {
+      entrada_id: entradaId,
+      calendario_id: entrada.calendario_id,
+      numero: entrada.numero,
+      data_post: entrada.data_post,
+    },
+  })
+
+  revalidatePath('/admin/calendarios')
+  revalidatePath('/cliente/calendario')
+  return { success: true }
 }

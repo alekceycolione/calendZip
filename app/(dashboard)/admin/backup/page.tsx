@@ -1,11 +1,17 @@
-import { listarClientes } from '@/app/actions/admin'
+import { listarClientes, obterEstatisticasClientes } from '@/app/actions/admin'
 import { BackupForm } from '@/components/backup-form'
-import { FileDown } from 'lucide-react'
+import { BackupCompletoActions } from '@/components/backup-completo-actions'
+import { FileDown, Users } from 'lucide-react'
 
 export const dynamic = 'force-dynamic'
 
 export default async function BackupPage() {
-  const clientes = await listarClientes()
+  const [clientes, estatisticas] = await Promise.all([
+    listarClientes(),
+    obterEstatisticasClientes(),
+  ])
+
+  const totalEntradas = estatisticas.reduce((s, c) => s + c.totalEntradas, 0)
 
   return (
     <div className="space-y-6">
@@ -20,9 +26,32 @@ export default async function BackupPage() {
         </p>
       </div>
 
-      <div className="rounded-xl border bg-card p-6 max-w-2xl">
-        <BackupForm clientes={clientes} />
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-2xl">
+        <div className="rounded-lg border bg-card p-4 flex items-center gap-3">
+          <Users className="h-5 w-5 text-muted-foreground" />
+          <div>
+            <p className="text-2xl font-semibold leading-none">{clientes.length}</p>
+            <p className="text-xs text-muted-foreground mt-1">
+              {clientes.length === 1 ? 'cliente cadastrado' : 'clientes cadastrados'}
+            </p>
+          </div>
+        </div>
+        <div className="rounded-lg border bg-card p-4 flex items-center gap-3">
+          <FileDown className="h-5 w-5 text-muted-foreground" />
+          <div>
+            <p className="text-2xl font-semibold leading-none">{totalEntradas}</p>
+            <p className="text-xs text-muted-foreground mt-1">
+              {totalEntradas === 1 ? 'entrada total no sistema' : 'entradas totais no sistema'}
+            </p>
+          </div>
+        </div>
       </div>
+
+      <div className="rounded-xl border bg-card p-6 max-w-2xl">
+        <BackupForm clientes={clientes} estatisticas={estatisticas} />
+      </div>
+
+      <BackupCompletoActions />
     </div>
   )
 }

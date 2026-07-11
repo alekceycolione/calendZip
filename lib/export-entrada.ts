@@ -1,0 +1,98 @@
+/**
+ * Exporta uma entrada (postagem) para JSON e dispara o download no browser.
+ *
+ * O JSON contém TODOS os campos da entrada, com `exportadoEm` e `schema`
+ * para rastreabilidade. Os slides são serializados como `slides_json`
+ * (mantém compatibilidade com o formato já salvo no banco).
+ *
+ * Uso: client-side only (precisa de `document` para o download).
+ *
+ * Aceita tanto uma `Entrada` completa (Database['public']['Tables']['entradas']['Row'])
+ * quanto o subset usado pelo kanban (`KanbanCardEntrada`) — campos faltantes
+ * viram `null` no JSON.
+ */
+export type EntradaExportavel = {
+  id: string
+  numero: number
+  tema: string | null
+  data_post: string
+  hora_prevista: string
+  plataforma: string | null
+  status: string
+  imagens: string[] | null
+  [key: string]: unknown
+}
+
+const SCHEMA_VERSION = '1.0'
+
+function slugDoTema(tema: unknown): string {
+  if (typeof tema !== 'string' || tema.trim().length === 0) return 'sem-tema'
+  return tema
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '') // remove diacríticos
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40) || 'sem-tema'
+}
+
+function campoOuNull(entrada: EntradaExportavel, key: string): unknown {
+  const valor = entrada[key]
+  return valor === undefined ? null : valor
+}
+
+export function nomeArquivoEntradaJson(entrada: EntradaExportavel): string {
+  const slug = slugDoTema(entrada.tema)
+  return `post-${String(entrada.numero).padStart(2, '0')}-${slug}.json`
+}
+
+export function serializarEntradaParaJson(entrada: EntradaExportavel): string {
+  const payload = {
+    schema: SCHEMA_VERSION,
+    tipo: 'calendZip-entrada',
+    exportadoEm: new Date().toISOString(),
+    entrada: {
+      id: entrada.id,
+      calendario_id: campoOuNull(entrada, 'calendario_id'),
+      numero: entrada.numero,
+      data_post: entrada.data_post,
+      hora_prevista: entrada.hora_prevista,
+      horario_sugerido: campoOuNull(entrada, 'horario_sugerido'),
+      plataforma: entrada.plataforma,
+      pilar: campoOuNull(entrada, 'pilar'),
+      tema: entrada.tema,
+      objetivo: campoOuNull(entrada, 'objetivo'),
+      formato: campoOuNull(entrada, 'formato'),
+      gancho: campoOuNull(entrada, 'gancho'),
+      legenda: campoOuNull(entrada, 'legenda'),
+      briefing: campoOuNull(entrada, 'briefing'),
+      cta: campoOuNull(entrada, 'cta'),
+      compliance: campoOuNull(entrada, 'compliance'),
+      hashtags: campoOuNull(entrada, 'hashtags'),
+      legenda_final: campoOuNull(entrada, 'legenda_final'),
+      slides_json: campoOuNull(entrada, 'slides_json') ?? [],
+      video_path: campoOuNull(entrada, 'video_path'),
+      status: entrada.status,
+      imagens: entrada.imagens ?? [],
+      created_at: campoOuNull(entrada, 'created_at'),
+      updated_at: campoOuNull(entrada, 'updated_at'),
+    },
+  }
+  return JSON.stringify(payload, null, 2)
+}
+
+/**
+ * Dispara o download do JSON no browser. Client-side only.
+ */
+export function baixarEntradaComoJson(entrada: EntradaExportavel): void {
+  const json = serializarEntradaParaJson(entrada)
+  const blob = new Blob([json], { type: 'application/json;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = nomeArquivoEntradaJson(entrada)
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
+}

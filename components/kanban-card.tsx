@@ -3,11 +3,13 @@
 import { useState } from 'react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { ImageOff, GripVertical, Clock } from 'lucide-react'
+import { ImageOff, GripVertical, Clock, FileText, Film, Download } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import { formatarDataCurta, formatarHoraCurta } from '@/lib/utils-semana'
-import { coresPlataforma } from '@/lib/utils-plataforma'
+import { coresPlataforma, temPostPronto, contarSlidesPost } from '@/lib/utils-plataforma'
+import { copiarCaminho } from '@/lib/copy-path'
+import { baixarEntradaComoJson } from '@/lib/export-entrada'
 
 export type KanbanCardEntrada = {
   id: string
@@ -18,17 +20,22 @@ export type KanbanCardEntrada = {
   plataforma: string | null
   status: string
   imagens: string[] | null
+  legenda_final?: string | null
+  hashtags?: string | null
+  slides_json?: unknown
+  video_path?: string | null
   [key: string]: unknown
 }
 
 const STATUS_STYLES: Record<string, string> = {
   planejado: 'bg-muted text-muted-foreground border-border',
   alterado: 'bg-amber-500/15 text-amber-700 border-amber-500/30 dark:text-amber-400',
+  aprovado: 'bg-sky-500/15 text-sky-700 border-sky-500/30 dark:text-sky-400',
   publicado: 'bg-emerald-500/15 text-emerald-700 border-emerald-500/30 dark:text-emerald-400',
 }
 
 function statusLabel(s: string): string {
-  return { planejado: 'Planejado', alterado: 'Alterado', publicado: 'Publicado' }[s] || s
+  return { planejado: 'Planejado', alterado: 'Alterado', aprovado: 'Aprovado', publicado: 'Publicado' }[s] || s
 }
 
 export function KanbanCard({
@@ -64,7 +71,7 @@ export function KanbanCard({
       ref={setNodeRef}
       style={style}
       className={cn(
-        'group rounded-lg border p-3 shadow-sm transition-shadow select-none',
+        'group relative rounded-lg border p-3 shadow-sm transition-shadow select-none',
         plataforma.cardBg || 'bg-card',
         plataforma.cardBorda || 'border-border',
         !disabled && 'hover:shadow-md cursor-grab active:cursor-grabbing',
@@ -79,6 +86,19 @@ export function KanbanCard({
       {...attributes}
       {...listeners}
     >
+      <button
+        type="button"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation()
+          baixarEntradaComoJson(entrada)
+        }}
+        title={`Exportar post #${entrada.numero} para JSON`}
+        aria-label={`Exportar post #${entrada.numero} para JSON`}
+        className="absolute right-1.5 top-1.5 z-10 inline-flex h-6 w-6 items-center justify-center rounded-md border border-border/50 bg-background/80 text-muted-foreground opacity-0 backdrop-blur-sm transition-opacity hover:bg-background hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+      >
+        <Download className="h-3.5 w-3.5" />
+      </button>
       <div className="flex items-start gap-2">
         {!disabled && (
           <span
@@ -130,6 +150,38 @@ export function KanbanCard({
             <Badge variant="outline" className={cn('text-[10px] px-1.5 py-0', statusClass)}>
               {statusLabel(entrada.status)}
             </Badge>
+            {temPostPronto(entrada) && (
+              <Badge
+                variant="outline"
+                className="text-[10px] px-1.5 py-0 gap-1 bg-emerald-500/15 text-emerald-700 border-emerald-500/30 dark:text-emerald-400"
+                title={contarSlidesPost(entrada) > 0
+                  ? `Post pronto · ${contarSlidesPost(entrada)} slide(s) descrito(s)`
+                  : 'Post pronto'}
+              >
+                <FileText className="h-3 w-3" />
+                Post{contarSlidesPost(entrada) > 0 ? ` · ${contarSlidesPost(entrada)}` : ''}
+              </Badge>
+            )}
+            {entrada.video_path && (
+              <Badge
+                variant="outline"
+                render={
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      copiarCaminho(entrada.video_path!)
+                    }}
+                    aria-label="Copiar caminho do vídeo"
+                  />
+                }
+                className="text-[10px] px-1.5 py-0 gap-1 bg-violet-500/15 text-violet-700 border-violet-500/30 dark:text-violet-400 cursor-pointer hover:bg-violet-500/25 transition-colors"
+                title={`Clique para copiar o caminho: ${entrada.video_path}`}
+              >
+                <Film className="h-3 w-3" />
+                Vídeo
+              </Badge>
+            )}
           </div>
         </div>
       </div>

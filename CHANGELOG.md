@@ -502,3 +502,98 @@ Aplicada a regra 50% na página de export. Tabela do Visualizar Calendários con
 - `app/(dashboard)/cliente/calendario/page.tsx` (mesmo)
 - `supabase/migrations/0007_add_hora_prevista.sql` ⚠️ **aplicar manualmente no Supabase**
 - `lib/supabase/database.types.ts` (`+hora_prevista` em Row/Insert/Update)
+
+## 🖼️ Backup PDF: imagens embutidas (sessão de 2026-07-08)
+
+### O que
+Backup PDF agora embute as imagens de duas formas:
+- **Thumbnail no corpo** de cada post (4:3, 280×210pt, JPEG q80) — visível inline
+- **Originais como anexo** do PDF (tamanho/qualidade preservados, PNG/JPG/WebP) — extraível pelo painel de anexos do reader
+
+### Por que
+O backup original listava só URLs do Supabase. Se o admin limpasse o Storage depois, o PDF ficava com refs quebradas. Agora o PDF é self-contained: thumbnails dão contexto visual e os originais ficam disponíveis para extração em alta qualidade.
+
+### Fluxo
+1. Admin gera backup (mesmo fluxo de antes)
+2. Route handler faz fetch de cada URL no Supabase (paralelo, 5 simultâneas)
+3. `sharp` gera thumbnail 1200×900 (4:3, `fit: 'cover'`)
+4. Buffer original é preservado (sem resize, sem recompressão)
+5. `@react-pdf/renderer` renderiza o PDF com thumbnails no corpo
+6. `pdf-lib` carrega o buffer gerado e anexa cada original via `pdfDoc.attach()`
+7. PDF final é retornado com ambos: corpo visual + anexos embedded
+
+### Nomenclatura dos anexos
+- `post-001_1_alekcey-post-1234.png` (padded numero, idx, basename original)
+- Descrição inclui: `Post #N · WxHpx · KB/MB`
+
+### Edge cases tratados
+- Imagem que falha o fetch (timeout 15s, 404, formato inválido): vira `null` e cai no fallback "Imagem indisponível: {url}" no corpo, sem anexo
+- MIME type detectado via magic bytes (PNG/JPEG/GIF/WebP) com fallback pela extensão da URL
+- MIME type passado ao `pdfDoc.attach()` para o reader abrir corretamente
+
+### Arquivos finais da feature
+- `lib/image-processor.ts` (novo: fetch + sharp + detecção MIME + nome do arquivo)
+- `app/api/backup/pdf/route.ts` (processa imagens, renderiza PDF, anexa originais)
+- `components/pdf/backup-document.tsx` (usa `thumbnail`, mostra aviso de anexos na capa)
+- `package.json` (`+pdf-lib`)
+
+---
+
+## ✨ Briefing — campo de produção (sessão de 2026-07-11)
+
+### O que
+Novo campo TEXT `briefing` na tabela `entradas`, posicionado entre `legenda` e `cta` em todo o app (UI, xlsx, exports, backups). Guarda **instruções de produção** do conteúdo — público-alvo, pontos a destacar, referências, restrições — que auxiliam o admin na hora de produzir a `legenda_final` e a versão final do post.
+
+### Por que
+A `legenda` é o texto final (rascunho) do post. Mas cliente e admin precisavam de um espaço separado para **orientar a produção** do conteúdo sem ter que mexer na legenda em si. Isso evita a confusão de "o cliente editou a legenda ou só anotou uma instrução?".
+
+### Diferença para campos vizinhos
+| Campo | Quem edita | Onde mora |
+|---|---|---|
+| `legenda` | cliente + admin | Aba "Calendário" (rascunho final) |
+| **`briefing`** *(novo)* | **cliente + admin** | **Aba "Calendário" (instruções)** |
+| `legenda_final` | admin | Aba "Post pronto" (produto final) |
+| `compliance` | cliente + admin | Aba "Calendário" (notas CFM) |
+
+### Posicionamento
+- **No diálogo Editar postagem**: novo `<Textarea rows={4}>` entre "Legenda completa" e "CTA", fundo `bg-teal-500/5` (diferencia visualmente de legenda cyan e CTA orange)
+- **No xlsx de import/export**: nova coluna "Briefing" (índice 10) entre "Legenda Completa" e "CTA", total de colunas 13 → 14
+- **No PDF de backup**: bloco condicional entre Legenda completa e CTA (só renderiza se preenchido)
+- **No JSON de backup completo e no JSON individual da entrada**: campo `briefing` em ambos
+
+### Decisões
+- **TEXT NULL** (não obrigatório): xlsx antigos (sem a coluna) continuam importando normalmente — `get('Briefing')` retorna `undefined` e vira `null` via fallback
+- **Aba "Calendário"** (não "Post pronto"): briefing é conteúdo de planejamento, fica visível para cliente e admin igual a `legenda`/`compliance`
+- **Não conta no "tem post pronto"**: o badge "Post" continua dependendo de `legenda_final` / `hashtags` / `slides_json` (campos do admin na aba "Post pronto")
+- **Cor `bg-teal-500/5`**: distinta das outras textareas (cyan=legenda, orange=CTA, slate=compliance, rose=gancho)
+
+### Arquivos
+- `supabase/migrations/0013_add_briefing.sql` (novo) — `ADD COLUMN IF NOT EXISTS briefing TEXT` + COMMENT
+- `lib/supabase/database.types.ts:110/134/159` — Row/Insert/Update
+- `app/actions/admin.ts:686` — leitura opcional da coluna "Briefing" no xlsx
+- `app/actions/calendario.ts:152` — `briefing` no payload de `salvarAlteracoes`
+- `app/components/calendario-cliente.tsx:793-809` — `<Textarea>` Briefing (Calendário)
+- `app/api/calendario/export/route.ts` — type + coluna "Briefing" no xlsx export
+- `app/api/backup/pdf/route.ts` — `EntradaCompleta` + `select` + JSON serializado
+- `lib/backup-completo.ts` — type `ExportCompleto.entradas` + `select`
+- `components/pdf/backup-document.tsx` — bloco condicional entre Legenda completa e CTA
+- `lib/export-entrada.ts:66` — `briefing` no JSON individual
+- `doc/calendario_teste_new.xlsx` — nova coluna "Briefing" (índice 9)
+- `doc/MIGRACAO_BRIEFING.md` (novo) — documentação completa
+
+---
+
+## 🐛 Confirmação obrigatória ao excluir postagem (sessão de 2026-07-11)
+
+### Sintoma
+Ícone de lixeira na tabela de postagens (admin) abria um padrão "2 cliques" inline: o primeiro clique no `Trash2` transformava o botão em `variant="destructive"` no mesmo local, e um segundo clique excluía. Era fácil confirmar por acidente — especialmente quando se queria só editar a entrada.
+
+### Fix
+Substituído o padrão 2-cliques por um **Dialog modal** dedicado (`AlertTriangle` + texto explicando o que será removido + botões "Cancelar" / "Excluir definitivamente").
+
+- ESC ou click fora do modal cancela (comportamento nativo do `Dialog` da base-ui)
+- O dialog mostra qual postagem será excluída (nº + tema) e o que será removido (postagem, imagens no Storage, histórico de alterações, notificações)
+- O botão "Excluir definitivamente" continua `variant="destructive"` e fica `disabled` enquanto a action está em andamento
+
+### Arquivo
+- `app/components/calendario-cliente.tsx` — removido o ternário inline do botão de lixeira, adicionado novo `<Dialog>` no rodapé do componente (ao lado do Dialog de edição)

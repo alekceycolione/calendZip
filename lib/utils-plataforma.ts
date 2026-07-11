@@ -59,3 +59,31 @@ export function coresPlataforma(plataforma: string | null | undefined): Platafor
     nome,
   }
 }
+
+type EntradaResumoPost = {
+  legenda_final?: string | null
+  hashtags?: string | null
+  slides_json?: unknown
+}
+
+/**
+ * Considera que a entrada tem "post pronto" se QUALQUER um dos campos
+ * do post finalizado estiver preenchido (legenda, hashtags ou pelo menos 1 slide).
+ * Usado pra renderizar o badge "Post" na tabela e no kanban.
+ */
+export function temPostPronto(entrada: EntradaResumoPost | null | undefined): boolean {
+  if (!entrada) return false
+  if (typeof entrada.legenda_final === 'string' && entrada.legenda_final.trim().length > 0) return true
+  if (typeof entrada.hashtags === 'string' && entrada.hashtags.trim().length > 0) return true
+  if (Array.isArray(entrada.slides_json) && entrada.slides_json.length > 0) return true
+  return false
+}
+
+/**
+ * Conta quantos slides o carrossel tem (0 se vazio/inválido).
+ * Mesmo critério de "tem post" mas devolve o número.
+ */
+export function contarSlidesPost(entrada: EntradaResumoPost | null | undefined): number {
+  if (!entrada || !Array.isArray(entrada.slides_json)) return 0
+  return entrada.slides_json.length
+}

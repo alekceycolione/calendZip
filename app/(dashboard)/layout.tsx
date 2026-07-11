@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation'
 import { getProfile } from '@/lib/auth'
 import { logout } from '@/app/actions/auth'
 import { Button } from '@/components/ui/button'
-import { CalendarDays, Users, FileSpreadsheet, Bell, LogOut, LayoutDashboard, Download, ImageDown, FileDown } from 'lucide-react'
+import { CalendarDays, Users, FileSpreadsheet, Bell, LogOut, LayoutDashboard, Download, ImageDown, FileDown, Settings } from 'lucide-react'
 
 export default async function DashboardLayout({
   children,
@@ -54,6 +54,9 @@ export default async function DashboardLayout({
               <NavLink href="/admin/backup" icon={<FileDown className="h-4 w-4" />}>
                 Backup PDF
               </NavLink>
+              <NavLink href="/configuracoes" icon={<Settings className="h-4 w-4" />}>
+                Configurações
+              </NavLink>
             </>
           ) : (
             <>
@@ -62,6 +65,9 @@ export default async function DashboardLayout({
               </NavLink>
               <NavLink href="/cliente/calendario" icon={<CalendarDays className="h-4 w-4" />}>
                 Meu calendário
+              </NavLink>
+              <NavLink href="/configuracoes" icon={<Settings className="h-4 w-4" />}>
+                Configurações
               </NavLink>
             </>
           )}

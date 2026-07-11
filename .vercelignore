@@ -1,0 +1,12 @@
+# Local scripts and tests (root-anchored)
+/scripts/
+/supabase/
+
+# Documentation and project notes
+/AGENTS.md
+/CHANGELOG.md
+/README.md
+/CLAUDE.md
+
+# OS specific files
+.DS_Store
