@@ -2,8 +2,7 @@
  * Exporta uma entrada (postagem) para JSON e dispara o download no browser.
  *
  * O JSON contém TODOS os campos da entrada, com `exportadoEm` e `schema`
- * para rastreabilidade. Os slides são serializados como `slides_json`
- * (mantém compatibilidade com o formato já salvo no banco).
+ * para rastreabilidade.
  *
  * Uso: client-side only (precisa de `document` para o download).
  *
@@ -69,8 +68,6 @@ export function serializarEntradaParaJson(entrada: EntradaExportavel): string {
       cta: campoOuNull(entrada, 'cta'),
       compliance: campoOuNull(entrada, 'compliance'),
       hashtags: campoOuNull(entrada, 'hashtags'),
-      legenda_final: campoOuNull(entrada, 'legenda_final'),
-      slides_json: campoOuNull(entrada, 'slides_json') ?? [],
       video_path: campoOuNull(entrada, 'video_path'),
       status: entrada.status,
       imagens: entrada.imagens ?? [],

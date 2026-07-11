@@ -29,12 +29,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Edit2, Save, RotateCcw, Smartphone, Newspaper, ArrowUpDown, ArrowUp, ArrowDown, ImageOff, Plus, Trash2, FileText, Hash, Layout, Film, Clock, Download, AlertTriangle } from 'lucide-react'
+import { Edit2, Save, RotateCcw, Smartphone, Newspaper, ArrowUpDown, ArrowUp, ArrowDown, ImageOff, Trash2, Hash, Film, Clock, Download, AlertTriangle } from 'lucide-react'
 import { CalendarioKanban } from '@/components/calendario-kanban'
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
-import { salvarPostCompleto } from '@/app/actions/calendario'
-import type { Slide } from '@/lib/supabase/database.types'
-import { temPostPronto, contarSlidesPost } from '@/lib/utils-plataforma'
 import { copiarCaminho } from '@/lib/copy-path'
 import { baixarEntradaComoJson } from '@/lib/export-entrada'
 
@@ -172,80 +168,6 @@ export function CalendarioCliente({
 
   const [sortField, setSortField] = useState<keyof Entrada>('data_post')
 
-  const [postTab, setPostTab] = useState<'calendario' | 'post'>('calendario')
-  const [postLegenda, setPostLegenda] = useState('')
-  const [postHashtags, setPostHashtags] = useState('')
-  const [postSlides, setPostSlides] = useState<Slide[]>([])
-  const [isSavingPost, setIsSavingPost] = useState(false)
-  const [postOriginalHash, setPostOriginalHash] = useState('')
-
-  function snapshotPost(legenda: string, hashtags: string, slides: Slide[]): string {
-    return JSON.stringify({ legenda, hashtags, slides })
-  }
-
-  function carregarPostDaEntrada(entrada: Entrada) {
-    setPostLegenda(entrada.legenda_final ?? '')
-    setPostHashtags(entrada.hashtags ?? '')
-    const slides = Array.isArray(entrada.slides_json) ? entrada.slides_json : []
-    setPostSlides(slides)
-    setPostOriginalHash(snapshotPost(entrada.legenda_final ?? '', entrada.hashtags ?? '', slides))
-  }
-
-  const postAlterado = useMemo(() => {
-    if (!entradaAtiva) return false
-    return snapshotPost(postLegenda, postHashtags, postSlides) !== postOriginalHash
-  }, [entradaAtiva, postLegenda, postHashtags, postSlides, postOriginalHash])
-
-  const adicionarSlide = () => {
-    setPostSlides((prev) => [
-      ...prev,
-      { numero: prev.length + 1, titulo: '', texto: '', visual: '' },
-    ])
-  }
-
-  const atualizarSlide = (idx: number, campo: keyof Slide, valor: string | number) => {
-    setPostSlides((prev) =>
-      prev.map((s, i) => (i === idx ? { ...s, [campo]: valor } : s))
-    )
-  }
-
-  const removerSlide = (idx: number) => {
-    setPostSlides((prev) =>
-      prev
-        .filter((_, i) => i !== idx)
-        .map((s, i) => ({ ...s, numero: i + 1 }))
-    )
-  }
-
-  const moverSlide = (idx: number, dir: -1 | 1) => {
-    setPostSlides((prev) => {
-      const target = idx + dir
-      if (target < 0 || target >= prev.length) return prev
-      const next = [...prev]
-      ;[next[idx], next[target]] = [next[target], next[idx]]
-      return next.map((s, i) => ({ ...s, numero: i + 1 }))
-    })
-  }
-
-  const handleSalvarPost = () => {
-    if (!entradaAtiva) return
-    setIsSavingPost(true)
-    startTransition(async () => {
-      const result = await salvarPostCompleto(entradaAtiva.id, {
-        legenda_final: postLegenda.trim() || null,
-        hashtags: postHashtags.trim() || null,
-        slides: postSlides,
-      })
-      setIsSavingPost(false)
-      if ('error' in result) {
-        toast.error(result.error)
-      } else {
-        toast.success('Post salvo com sucesso!')
-        setPostOriginalHash(snapshotPost(postLegenda, postHashtags, postSlides))
-        router.refresh()
-      }
-    })
-  }
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc')
 
   const handleSort = (field: keyof Entrada) => {
@@ -325,8 +247,6 @@ export function CalendarioCliente({
   const abrirEdicao = (entrada: Entrada | { id: string; numero: number; tema: string | null; data_post: string; plataforma: string | null; status: string; imagens: string[] | null }) => {
     const full = entrada as Entrada
     setEntradaAtiva(full)
-    carregarPostDaEntrada(full)
-    setPostTab('calendario')
   }
 
   const alterarAtiva = (campo: keyof Entrada, valor: string) => {
@@ -451,11 +371,6 @@ export function CalendarioCliente({
                     )}
                   </span>
                 </TableHead>
-                <TableHead className="w-28">
-                  <span className="flex items-center gap-1">
-                    Post
-                  </span>
-                </TableHead>
                 <TableHead 
                   className="cursor-pointer hover:bg-accent/50 select-none transition-colors"
                   onClick={() => handleSort('imagens')}
@@ -515,22 +430,6 @@ export function CalendarioCliente({
                     </TableCell>
                     <TableCell className="max-w-xs truncate">{entrada.tema}</TableCell>
                     <TableCell>{entrada.formato}</TableCell>
-                    <TableCell>
-                      {temPostPronto(entrada) ? (
-                        <Badge
-                          variant="outline"
-                          className="bg-emerald-500/15 text-emerald-700 border-emerald-500/30 dark:text-emerald-400 text-[10px] px-1.5 py-0 gap-1"
-                          title={contarSlidesPost(entrada) > 0
-                            ? `Post pronto · ${contarSlidesPost(entrada)} slide(s) descrito(s)`
-                            : 'Post pronto'}
-                        >
-                          <FileText className="h-3 w-3" />
-                          Post{contarSlidesPost(entrada) > 0 ? ` · ${contarSlidesPost(entrada)}` : ''}
-                        </Badge>
-                      ) : (
-                        <span className="text-xs text-muted-foreground/60 italic">—</span>
-                      )}
-                    </TableCell>
                     <TableCell>
                       <ImagensCell
                         imagens={edicoes[entrada.id]?.imagens ?? entrada.imagens}
@@ -605,30 +504,7 @@ export function CalendarioCliente({
           </DialogHeader>
 
           {entradaAtiva && (
-            <Tabs
-              value={postTab}
-              onValueChange={(v) => setPostTab(v as 'calendario' | 'post')}
-              className="gap-4"
-            >
-              <TabsList>
-                <TabsTrigger value="calendario">
-                  <Layout className="h-4 w-4" />
-                  Calendário
-                </TabsTrigger>
-                {isAdmin && (
-                  <TabsTrigger value="post">
-                    <FileText className="h-4 w-4" />
-                    Post pronto
-                    {postSlides.length > 0 && (
-                      <span className="ml-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
-                        {postSlides.length}
-                      </span>
-                    )}
-                  </TabsTrigger>
-                )}
-              </TabsList>
-
-              <TabsContent value="calendario" className="space-y-4 py-2">
+            <div className="space-y-4 py-2">
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div className="space-y-2">
                     <Label htmlFor="data_post">Data</Label>
@@ -761,15 +637,33 @@ export function CalendarioCliente({
                   <Label htmlFor="briefing">Briefing</Label>
                   <Textarea
                     id="briefing"
-                    rows={4}
+                    rows={6}
                     value={valorAtivo(entradaAtiva, 'briefing')}
                     onChange={(e) => alterarAtiva('briefing', e.target.value)}
-                    placeholder="Público-alvo, pontos a destacar, referências, restrições..."
+                    placeholder="Público-alvo, pontos a destacar, referências, restrições... (use este campo também para descrever o conteúdo de cada slide do carrossel)"
                     className="bg-teal-500/5"
                   />
                   <p className="text-[11px] text-muted-foreground">
-                    Instruções de produção do conteúdo. Diferente da Legenda completa (que é o texto
-                    final pronto para publicar).
+                    Instruções de produção do conteúdo (público-alvo, pontos a destacar,
+                    referências, restrições) e descrição de cada slide do carrossel.
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="hashtags" className="flex items-center gap-2">
+                    <Hash className="h-4 w-4" />
+                    Hashtags
+                  </Label>
+                  <Textarea
+                    id="hashtags"
+                    rows={2}
+                    value={valorAtivo(entradaAtiva, 'hashtags')}
+                    onChange={(e) => alterarAtiva('hashtags', e.target.value)}
+                    placeholder="#medicina #marketingmedico #conteudo"
+                    className="bg-fuchsia-500/5"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Separe por espaço ou vírgula. Não precisa do <code>#</code> em cada uma.
                   </p>
                 </div>
 
@@ -895,161 +789,20 @@ export function CalendarioCliente({
                     </p>
                   </div>
                 )}
-              </TabsContent>
-
-              {isAdmin && (
-                <TabsContent value="post" className="space-y-4 py-2">
-                  <div className="rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
-                    Armazene aqui o post pronto (legenda final, hashtags e a descrição de cada slide do carrossel).
-                    Essas informações ficam salvas junto com a entrada e são auditadas.
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="legenda_final" className="flex items-center gap-2">
-                      <FileText className="h-4 w-4" />
-                      Legenda final
-                    </Label>
-                    <Textarea
-                      id="legenda_final"
-                      rows={6}
-                      value={postLegenda}
-                      onChange={(e) => setPostLegenda(e.target.value)}
-                      placeholder="Legenda que será publicada no post..."
-                      className="bg-cyan-500/5"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="hashtags" className="flex items-center gap-2">
-                      <Hash className="h-4 w-4" />
-                      Hashtags
-                    </Label>
-                    <Textarea
-                      id="hashtags"
-                      rows={2}
-                      value={postHashtags}
-                      onChange={(e) => setPostHashtags(e.target.value)}
-                      placeholder="#medicina #marketingmedico #conteudo"
-                      className="bg-fuchsia-500/5"
-                    />
-                    <p className="text-[11px] text-muted-foreground">
-                      Separe por espaço ou vírgula. Não precisa do <code>#</code> em cada uma.
-                    </p>
-                  </div>
-
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <Label className="flex items-center gap-2">
-                        <Layout className="h-4 w-4" />
-                        Slides do carrossel ({postSlides.length})
-                      </Label>
-                      <Button type="button" variant="outline" size="sm" onClick={adicionarSlide}>
-                        <Plus className="mr-1 h-4 w-4" />
-                        Adicionar slide
-                      </Button>
-                    </div>
-
-                    {postSlides.length === 0 ? (
-                      <div className="rounded-lg border border-dashed bg-muted/20 p-6 text-center text-sm text-muted-foreground">
-                        Nenhum slide. Adicione um para descrever o carrossel.
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        {postSlides.map((slide, idx) => (
-                          <div
-                            key={`${slide.numero}-${idx}`}
-                            className="rounded-lg border bg-card p-3 space-y-2"
-                          >
-                            <div className="flex items-center justify-between">
-                              <span className="text-xs font-semibold text-muted-foreground">
-                                Slide {slide.numero}
-                              </span>
-                              <div className="flex items-center gap-1">
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="sm"
-                                  onClick={() => moverSlide(idx, -1)}
-                                  disabled={idx === 0}
-                                  className="h-7 px-2"
-                                  title="Mover para cima"
-                                >
-                                  <ArrowUp className="h-3 w-3" />
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="sm"
-                                  onClick={() => moverSlide(idx, 1)}
-                                  disabled={idx === postSlides.length - 1}
-                                  className="h-7 px-2"
-                                  title="Mover para baixo"
-                                >
-                                  <ArrowDown className="h-3 w-3" />
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="sm"
-                                  onClick={() => removerSlide(idx)}
-                                  className="h-7 px-2 text-destructive hover:text-destructive"
-                                  title="Remover slide"
-                                >
-                                  <Trash2 className="h-3 w-3" />
-                                </Button>
-                              </div>
-                            </div>
-                            <Input
-                              value={slide.titulo ?? ''}
-                              onValueChange={(v) => atualizarSlide(idx, 'titulo', v)}
-                              placeholder="Título do slide (ex: Capa, CTA)"
-                              className="bg-pink-500/5"
-                            />
-                            <Textarea
-                              rows={3}
-                              value={slide.texto}
-                              onChange={(e) => atualizarSlide(idx, 'texto', e.target.value)}
-                              placeholder="Texto principal do slide"
-                              className="bg-pink-500/5"
-                            />
-                            <Textarea
-                              rows={2}
-                              value={slide.visual ?? ''}
-                              onChange={(e) => atualizarSlide(idx, 'visual', e.target.value)}
-                              placeholder="Descrição visual (cores, fundo, elementos gráficos...)"
-                              className="bg-pink-500/5"
-                            />
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </TabsContent>
-              )}
-            </Tabs>
+              </div>
           )}
 
           <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setEntradaAtiva(null)}>
               Fechar
             </Button>
-            {postTab === 'calendario' ? (
-              <Button
-                onClick={handleSalvar}
-                disabled={isPending || alteracoesPendentes.length === 0}
-              >
-                <Save className="mr-2 h-4 w-4" />
-                {isPending ? 'Salvando...' : 'Salvar alterações'}
-              </Button>
-            ) : (
-              <Button
-                onClick={handleSalvarPost}
-                disabled={isSavingPost || !postAlterado}
-              >
-                <Save className="mr-2 h-4 w-4" />
-                {isSavingPost ? 'Salvando...' : 'Salvar post'}
-              </Button>
-            )}
+            <Button
+              onClick={handleSalvar}
+              disabled={isPending || alteracoesPendentes.length === 0}
+            >
+              <Save className="mr-2 h-4 w-4" />
+              {isPending ? 'Salvando...' : 'Salvar alterações'}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

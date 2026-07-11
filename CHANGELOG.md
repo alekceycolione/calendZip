@@ -597,3 +597,41 @@ Substituído o padrão 2-cliques por um **Dialog modal** dedicado (`AlertTriangl
 
 ### Arquivo
 - `app/components/calendario-cliente.tsx` — removido o ternário inline do botão de lixeira, adicionado novo `<Dialog>` no rodapé do componente (ao lado do Dialog de edição)
+
+---
+
+## 🗑️ Fim do "Post pronto" — consolidação em uma aba (sessão de 2026-07-11)
+
+### Contexto
+O app tinha 2 abas no diálogo Editar postagem: **Calendário** (rascunho da legenda, CTA, compliance, briefing, imagens, vídeo) e **Post pronto** (legenda final, hashtags e slides do carrossel — admin-only). Isso:
+- confundia o cliente (alguns campos "do post" só apareciam para admin);
+- exigia que o admin "produzisse" a `legenda_final` mesmo quando a versão final já era o que estava em `legenda`;
+- dava 2 botões "Salvar" no mesmo diálogo, com escopos diferentes.
+
+### O que mudou
+- **Removida a aba "Post pronto"** — o diálogo agora tem 1 única aba "Calendário" com todos os campos visíveis para cliente e admin.
+- **Removida a coluna `entradas.legenda_final`** (TEXT) — o que era salvo aqui já é a própria `legenda`, que agora representa o texto final do post.
+- **Removida a coluna `entradas.slides_json`** (JSONB) e o índice GIN associado — a descrição de cada slide do carrossel agora vai em **texto livre dentro de `briefing`** (o campo já existia desde a migration `0013`).
+- **Removida a server action `salvarPostCompleto`** — não há mais um fluxo separado de "salvar post pronto". Tudo é salvo pelo fluxo único `salvarAlteracoes`.
+- **Movido `hashtags` para a aba Calendário** — antes ficava em "Post pronto" (admin-only), agora é um Textarea logo após `briefing`, visível para todos.
+- **Removido o badge "Post"** da tabela principal e do kanban (dependia de `temPostPronto`/`contarSlidesPost`, que não fazem mais sentido).
+- **Briefing ficou maior** (`rows={4}` → `rows={6}`) — agora comporta também a descrição dos slides, e o helper text menciona isso.
+
+### Decisões
+- `hashtags` **fica no banco** (continua sendo importado/exportado via xlsx, é dado útil), só mudou de aba na UI.
+- `legenda` (rascunho do xlsx) agora é a "fonte da verdade" do texto do post. Se houver divergência com a antiga `legenda_final`, assume-se que a versão do xlsx / campo `legenda` é a final.
+- **Nada de migração de dados**: registros antigos que tinham `legenda_final` preenchido NÃO são migrados para `legenda`. A perda é aceita (assume-se que eram duplicatas).
+- **Ordem de deploy**: 1) deploy do código novo (esta versão) → 2) aplicar `0014_remove_post_pronto.sql` no Supabase. Inverter essa ordem quebra a aba "Post pronto" com erro de coluna inexistente.
+
+### Arquivos
+- `supabase/migrations/0014_remove_post_pronto.sql` (novo) — `DROP COLUMN legenda_final, slides_json` + `DROP INDEX idx_entradas_slides_gin`
+- `lib/supabase/database.types.ts` — remove `Slide` type + `legenda_final`/`slides_json` de Row/Insert/Update
+- `app/actions/calendario.ts` — remove `salvarPostCompleto` + `PostCompletoPayload`; **adiciona `hashtags`** ao payload de `salvarAlteracoes` (agora editável na aba Calendário)
+- `app/components/calendario-cliente.tsx` — remove state/funções de post pronto, remove Tabs, remove badge "Post" da tabela, aumenta briefing, move hashtags para aba Calendário
+- `app/components/kanban-card.tsx` — remove badge "Post" e campos `legenda_final`/`hashtags`/`slides_json` do type
+- `lib/utils-plataforma.ts` — remove `temPostPronto`, `contarSlidesPost` e type `EntradaResumoPost`
+- `lib/events.ts` — remove `'post_atualizado'` do union `TipoEvento`
+- `lib/backup-completo.ts` — type `ExportCompleto.entradas` (sem `legenda_final`/`slides_json`)
+- `lib/export-entrada.ts` — remove `legenda_final` e `slides_json` do JSON individual
+- `app/api/backup/pdf/route.ts` — `EntradaCompleta` + select + JSON sem os campos removidos
+- `app/components/pdf/backup-document.tsx` — type local sem os campos removidos

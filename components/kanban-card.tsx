@@ -3,11 +3,11 @@
 import { useState } from 'react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { ImageOff, GripVertical, Clock, FileText, Film, Download } from 'lucide-react'
+import { ImageOff, GripVertical, Clock, Film, Download } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import { formatarDataCurta, formatarHoraCurta } from '@/lib/utils-semana'
-import { coresPlataforma, temPostPronto, contarSlidesPost } from '@/lib/utils-plataforma'
+import { coresPlataforma } from '@/lib/utils-plataforma'
 import { copiarCaminho } from '@/lib/copy-path'
 import { baixarEntradaComoJson } from '@/lib/export-entrada'
 
@@ -20,9 +20,6 @@ export type KanbanCardEntrada = {
   plataforma: string | null
   status: string
   imagens: string[] | null
-  legenda_final?: string | null
-  hashtags?: string | null
-  slides_json?: unknown
   video_path?: string | null
   [key: string]: unknown
 }
@@ -150,18 +147,6 @@ export function KanbanCard({
             <Badge variant="outline" className={cn('text-[10px] px-1.5 py-0', statusClass)}>
               {statusLabel(entrada.status)}
             </Badge>
-            {temPostPronto(entrada) && (
-              <Badge
-                variant="outline"
-                className="text-[10px] px-1.5 py-0 gap-1 bg-emerald-500/15 text-emerald-700 border-emerald-500/30 dark:text-emerald-400"
-                title={contarSlidesPost(entrada) > 0
-                  ? `Post pronto · ${contarSlidesPost(entrada)} slide(s) descrito(s)`
-                  : 'Post pronto'}
-              >
-                <FileText className="h-3 w-3" />
-                Post{contarSlidesPost(entrada) > 0 ? ` · ${contarSlidesPost(entrada)}` : ''}
-              </Badge>
-            )}
             {entrada.video_path && (
               <Badge
                 variant="outline"

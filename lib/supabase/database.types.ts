@@ -1,10 +1,3 @@
-export type Slide = {
-  numero: number
-  titulo?: string
-  texto: string
-  visual?: string
-}
-
 export type Database = {
   public: {
     Tables: {
@@ -112,9 +105,7 @@ export type Database = {
           compliance: string | null
           status: 'planejado' | 'alterado' | 'publicado' | 'aprovado'
           imagens: string[]
-          legenda_final: string | null
           hashtags: string | null
-          slides_json: Slide[]
           video_path: string | null
           horario_sugerido: string | null
           created_at: string
@@ -138,9 +129,7 @@ export type Database = {
           compliance?: string | null
           status?: 'planejado' | 'alterado' | 'publicado' | 'aprovado'
           imagens?: string[]
-          legenda_final?: string | null
           hashtags?: string | null
-          slides_json?: Slide[]
           video_path?: string | null
           horario_sugerido?: string | null
           created_at?: string
@@ -164,9 +153,7 @@ export type Database = {
           compliance?: string | null
           status?: 'planejado' | 'alterado' | 'publicado' | 'aprovado'
           imagens?: string[]
-          legenda_final?: string | null
           hashtags?: string | null
-          slides_json?: Slide[]
           video_path?: string | null
           horario_sugerido?: string | null
           created_at?: string

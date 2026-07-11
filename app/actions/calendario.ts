@@ -5,7 +5,7 @@ import { createClient, createAdminClient } from '@/lib/supabase/server'
 import { getProfile, requireCliente, requireAdmin } from '@/lib/auth'
 import { extrairPathStorage } from '@/lib/utils-storage'
 import { registrarEvento, registrarEventoAdmin } from '@/lib/events'
-import type { Database, Slide } from '@/lib/supabase/database.types'
+import type { Database } from '@/lib/supabase/database.types'
 import type { AlteracaoComDetalhes } from '@/app/actions/admin'
 
 type Entrada = Database['public']['Tables']['entradas']['Row']
@@ -152,6 +152,7 @@ export async function salvarAlteracoes(alteracoes: AlteracaoPayload[]) {
       briefing: alt.campos.briefing ?? atual.briefing,
       cta: alt.campos.cta ?? atual.cta,
       compliance: alt.campos.compliance ?? atual.compliance,
+      hashtags: alt.campos.hashtags !== undefined ? alt.campos.hashtags : atual.hashtags,
       status: novoStatus,
       imagens: alt.campos.imagens ?? atual.imagens,
       video_path: alt.campos.video_path !== undefined ? alt.campos.video_path : atual.video_path,
@@ -284,98 +285,6 @@ export async function salvarAlteracoes(alteracoes: AlteracaoPayload[]) {
   revalidatePath('/admin')
 
   return { success: true, salvas: alteracoesInserir.length }
-}
-
-export type PostCompletoPayload = {
-  legenda_final: string | null
-  hashtags: string | null
-  slides: Slide[]
-}
-
-/**
- * Salva o "post completo" (legenda final, hashtags e descrição dos slides) de uma entrada.
- * Restrito ao admin — é o admin que produz o post depois que o cliente ajusta o calendário.
- * Registra evento no audit log (best-effort).
- */
-export async function salvarPostCompleto(
-  entradaId: string,
-  payload: PostCompletoPayload
-): Promise<{ ok: true } | { error: string }> {
-  const { profile } = await requireAdmin()
-
-  if (!entradaId || typeof entradaId !== 'string') {
-    return { error: 'ID da entrada inválido.' }
-  }
-
-  if (!Array.isArray(payload.slides)) {
-    return { error: 'Lista de slides inválida.' }
-  }
-
-  // Validação de cada slide: numero e texto obrigatórios
-  for (let i = 0; i < payload.slides.length; i++) {
-    const s = payload.slides[i]
-    if (!s || typeof s !== 'object') {
-      return { error: `Slide ${i + 1} inválido.` }
-    }
-    if (typeof s.texto !== 'string') {
-      return { error: `Slide ${i + 1}: texto é obrigatório.` }
-    }
-    if (typeof s.numero !== 'number' || s.numero < 1) {
-      return { error: `Slide ${i + 1}: número é obrigatório.` }
-    }
-    if (s.titulo !== undefined && s.titulo !== null && typeof s.titulo !== 'string') {
-      return { error: `Slide ${i + 1}: título inválido.` }
-    }
-    if (s.visual !== undefined && s.visual !== null && typeof s.visual !== 'string') {
-      return { error: `Slide ${i + 1}: descrição visual inválida.` }
-    }
-  }
-
-  const hashtagsTrimmed = payload.hashtags?.trim() || null
-  const legendaTrimmed = payload.legenda_final?.trim() || null
-
-  const supabase = await createClient()
-
-  // Confirma que a entrada existe e pega calendario_id pro log
-  const { data: entrada, error: entradaErr } = await supabase
-    .from('entradas')
-    .select('id, numero, calendario_id')
-    .eq('id', entradaId)
-    .single()
-
-  if (entradaErr || !entrada) {
-    return { error: 'Entrada não encontrada.' }
-  }
-
-  const { error: updateErr } = await supabase
-    .from('entradas')
-    .update({
-      legenda_final: legendaTrimmed,
-      hashtags: hashtagsTrimmed,
-      slides_json: payload.slides,
-    })
-    .eq('id', entradaId)
-
-  if (updateErr) {
-    return { error: 'Erro ao salvar post: ' + updateErr.message }
-  }
-
-  await registrarEventoAdmin({
-    tipo: 'post_atualizado',
-    descricao: `Post #${entrada.numero} atualizado (${payload.slides.length} slide(s))`,
-    usuarioId: profile.id,
-    metadata: {
-      entrada_id: entradaId,
-      calendario_id: entrada.calendario_id,
-      total_slides: payload.slides.length,
-      tem_legenda: !!legendaTrimmed,
-      tem_hashtags: !!hashtagsTrimmed,
-    },
-  })
-
-  revalidatePath('/admin/calendarios')
-  revalidatePath('/cliente/calendario')
-  return { ok: true }
 }
 
 export async function marcarPublicado(entradaId: string, publicado: boolean) {

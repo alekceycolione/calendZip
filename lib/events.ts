@@ -11,7 +11,6 @@ export type TipoEvento =
   | 'importar_xlsx'
   | 'entrada_reagendada'
   | 'entrada_aprovada'
-  | 'post_atualizado'
   | 'calendario_excluido'
   | 'entrada_excluida'
 
