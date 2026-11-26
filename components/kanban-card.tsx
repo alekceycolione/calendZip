@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { ImageOff, GripVertical, Clock, Film, Download } from 'lucide-react'
+import { ImageOff, GripVertical, Clock, Film, Download, FileStack, Star } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import { formatarDataCurta, formatarHoraCurta } from '@/lib/utils-semana'
@@ -62,6 +62,13 @@ export function KanbanCard({
 
   const statusClass = STATUS_STYLES[entrada.status] || STATUS_STYLES.planejado
   const plataforma = coresPlataforma(entrada.plataforma)
+
+  const documentos = Array.isArray(entrada.documentos)
+    ? (entrada.documentos as unknown[])
+    : []
+  const totalDocumentos = documentos.length
+  const notaPost =
+    typeof entrada.nota === 'number' && entrada.nota > 0 ? entrada.nota : null
 
   return (
     <div
@@ -167,6 +174,26 @@ export function KanbanCard({
                 Vídeo
               </Badge>
             )}
+            {totalDocumentos > 0 && (
+              <Badge
+                variant="outline"
+                className="text-[10px] px-1.5 py-0 gap-1 bg-cyan-500/15 text-cyan-700 border-cyan-500/30 dark:text-cyan-400"
+                title={`${totalDocumentos} documento(s) para revisar antes de aprovar`}
+              >
+                <FileStack className="h-3 w-3" />
+                {totalDocumentos}
+              </Badge>
+            )}
+            {notaPost ? (
+              <Badge
+                variant="outline"
+                className="text-[10px] px-1.5 py-0 gap-1 bg-amber-500/15 text-amber-700 border-amber-500/30 dark:text-amber-400"
+                title={`Nota ${notaPost} de 5`}
+              >
+                <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                {notaPost}
+              </Badge>
+            ) : null}
           </div>
         </div>
       </div>

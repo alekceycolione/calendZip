@@ -9,6 +9,8 @@
  * - 1.1 — colunas `legenda_final` e `slides_json` removidas (migration 0014);
  *         `briefing` adicionado (migration 0013); `horario_sugerido` já presente.
  *         Total de campos no `payload.entrada`: 22.
+ * - 1.2 — `documentos`, `nota` e `modificacoes` adicionados (migration 0015).
+ *         Total de campos no `payload.entrada`: 25.
  *
  * Uso: client-side only (precisa de `document` para o download).
  *
@@ -28,7 +30,7 @@ export type EntradaExportavel = {
   [key: string]: unknown
 }
 
-const SCHEMA_VERSION = '1.1'
+const SCHEMA_VERSION = '1.2'
 
 function slugDoTema(tema: unknown): string {
   if (typeof tema !== 'string' || tema.trim().length === 0) return 'sem-tema'
@@ -77,6 +79,9 @@ export function serializarEntradaParaJson(entrada: EntradaExportavel): string {
       video_path: campoOuNull(entrada, 'video_path'),
       status: entrada.status,
       imagens: entrada.imagens ?? [],
+      documentos: campoOuNull(entrada, 'documentos') ?? [],
+      nota: campoOuNull(entrada, 'nota'),
+      modificacoes: campoOuNull(entrada, 'modificacoes'),
       created_at: campoOuNull(entrada, 'created_at'),
       updated_at: campoOuNull(entrada, 'updated_at'),
     },

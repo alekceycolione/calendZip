@@ -103,7 +103,7 @@ export async function POST(req: NextRequest) {
 
   const { data: entradas, error: entradasErr } = await supabase
     .from('entradas')
-    .select('id, numero, data_post, hora_prevista, horario_sugerido, plataforma, pilar, tema, objetivo, formato, gancho, legenda, briefing, cta, compliance, hashtags, status, imagens, created_at, updated_at')
+    .select('*')
     .eq('calendario_id', calendario.id)
     .gte('data_post', inicio)
     .lte('data_post', fim)

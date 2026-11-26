@@ -5,7 +5,8 @@ import { createClient, createAdminClient } from '@/lib/supabase/server'
 import { getProfile, requireCliente, requireAdmin } from '@/lib/auth'
 import { extrairPathStorage } from '@/lib/utils-storage'
 import { registrarEvento, registrarEventoAdmin } from '@/lib/events'
-import type { Database } from '@/lib/supabase/database.types'
+import { ehColunaAusente } from '@/lib/supabase/erros'
+import type { Database, DocumentoPost } from '@/lib/supabase/database.types'
 import type { AlteracaoComDetalhes } from '@/app/actions/admin'
 
 type Entrada = Database['public']['Tables']['entradas']['Row']
@@ -128,6 +129,12 @@ export async function salvarAlteracoes(alteracoes: AlteracaoPayload[]) {
         }
       }
     }
+    if (alt.campos.nota !== undefined && alt.campos.nota !== null) {
+      const nota = alt.campos.nota
+      if (!Number.isInteger(nota) || nota < 1 || nota > 5) {
+        return { error: 'A nota deve ser um número inteiro de 1 a 5.' }
+      }
+    }
   }
 
   // Prepara updates com updated_at
@@ -160,33 +167,88 @@ export async function salvarAlteracoes(alteracoes: AlteracaoPayload[]) {
         alt.campos.horario_sugerido !== undefined
           ? alt.campos.horario_sugerido
           : atual.horario_sugerido,
+      documentos:
+        alt.campos.documentos !== undefined ? alt.campos.documentos : atual.documentos,
+      nota: alt.campos.nota !== undefined ? alt.campos.nota : atual.nota,
+      modificacoes:
+        alt.campos.modificacoes !== undefined ? alt.campos.modificacoes : atual.modificacoes,
       updated_at: new Date().toISOString(),
     }
   })
 
-  const { error: updateError } = await supabase.from('entradas').upsert(updates)
+  // Campos introduzidos pela migration 0015 (revisão de posts). Se a migration
+  // ainda não foi aplicada no banco, o PostgREST rejeita o upsert inteiro —
+  // nesse caso salvamos sem eles para o app não travar, e avisamos o usuário.
+  const CAMPOS_REVISAO = ['documentos', 'nota', 'modificacoes'] as const
+  type ChaveRevisao = (typeof CAMPOS_REVISAO)[number]
+  type UpdateEntrada = (typeof updates)[number]
+  type UpdateSemRevisao = Omit<UpdateEntrada, ChaveRevisao>
+
+  let { error: updateError } = await supabase.from('entradas').upsert(updates)
+  let camposIndisponiveis: string[] = []
+
+  if (updateError && ehColunaAusente(updateError)) {
+    const faltantes = CAMPOS_REVISAO.filter((campo) =>
+      updateError!.message.includes(`'${campo}'`)
+    )
+
+    if (faltantes.length > 0) {
+      camposIndisponiveis = [...faltantes]
+      const updatesSemNovos: UpdateSemRevisao[] = updates.map((u) => {
+        const { documentos, nota, modificacoes, ...resto } = u
+        return resto
+      })
+
+      const retry = await supabase.from('entradas').upsert(updatesSemNovos)
+      updateError = retry.error ?? null
+
+      if (!updateError) {
+        console.warn(
+          '[salvarAlteracoes] Migration 0015 ainda não aplicada no banco. Salvos sem:',
+          faltantes.join(', ')
+        )
+      }
+    }
+  }
 
   if (updateError) {
     return { error: 'Erro ao salvar alterações: ' + updateError.message }
   }
 
-  // Limpeza de imagens removidas: se o usuário removeu uma imagem pelo
-  // dialog, o array no DB foi atualizado mas o arquivo ainda está no bucket.
-  // Calculamos o diff de URLs (antigas que não estão nas novas) e apagamos
-  // do Storage via service_role. Operação best-effort: se falhar, o save
-  // já foi feito e os arquivos serão limpos depois pelo script
+  // Limpeza de arquivos removidos: se o usuário removeu uma imagem ou um
+  // documento pelo dialog, o array no DB foi atualizado mas o arquivo ainda
+  // está no bucket. Calculamos o diff de URLs (antigas que não estão nas
+  // novas) e apagamos do Storage via service_role. Operação best-effort: se
+  // falhar, o save já foi feito e os arquivos serão limpos depois pelo script
   // scripts/cleanup-orphan-images.js.
   const arquivosParaRemover: string[] = []
   for (const alt of alteracoes) {
-    if (alt.campos.imagens === undefined) continue
     const atual = mapaAtuais.get(alt.id)
     if (!atual) continue
-    const atuaisArr: string[] = Array.isArray(atual.imagens) ? atual.imagens : []
-    const novasArr: string[] = Array.isArray(alt.campos.imagens) ? alt.campos.imagens : []
-    const conjuntoNovas = new Set(novasArr)
-    for (const url of atuaisArr) {
-      if (typeof url === 'string' && url.length > 0 && !conjuntoNovas.has(url)) {
-        arquivosParaRemover.push(url)
+
+    if (alt.campos.imagens !== undefined) {
+      const atuaisArr: string[] = Array.isArray(atual.imagens) ? atual.imagens : []
+      const novasArr: string[] = Array.isArray(alt.campos.imagens) ? alt.campos.imagens : []
+      const conjuntoNovas = new Set(novasArr)
+      for (const url of atuaisArr) {
+        if (typeof url === 'string' && url.length > 0 && !conjuntoNovas.has(url)) {
+          arquivosParaRemover.push(url)
+        }
+      }
+    }
+
+    if (alt.campos.documentos !== undefined && camposIndisponiveis.length === 0) {
+      const atuaisDocs: DocumentoPost[] = Array.isArray(atual.documentos)
+        ? atual.documentos
+        : []
+      const novasDocs: DocumentoPost[] = Array.isArray(alt.campos.documentos)
+        ? alt.campos.documentos
+        : []
+      const conjuntoNovas = new Set(novasDocs.map((d) => d?.url))
+      for (const doc of atuaisDocs) {
+        if (doc?.url && !conjuntoNovas.has(doc.url)) {
+          arquivosParaRemover.push(doc.url)
+        }
       }
     }
   }
@@ -220,6 +282,8 @@ export async function salvarAlteracoes(alteracoes: AlteracaoPayload[]) {
     const diff: Record<string, { de: unknown; para: unknown }> = {}
 
     for (const [chave, valor] of Object.entries(alt.campos)) {
+      // Campos que não existem no banco não foram gravados — não entram no diff.
+      if (camposIndisponiveis.includes(chave)) continue
       const de = atual[chave as keyof Entrada]
       if (de !== valor) {
         diff[chave] = { de, para: valor }
@@ -284,7 +348,14 @@ export async function salvarAlteracoes(alteracoes: AlteracaoPayload[]) {
   revalidatePath('/cliente')
   revalidatePath('/admin')
 
-  return { success: true, salvas: alteracoesInserir.length }
+  const avisos: string[] = []
+  if (camposIndisponiveis.length > 0) {
+    avisos.push(
+      `Migration 0015 ainda não aplicada no banco: ${camposIndisponiveis.join(', ')} não foram salvos.`
+    )
+  }
+
+  return { success: true, salvas: alteracoesInserir.length, avisos }
 }
 
 export async function marcarPublicado(entradaId: string, publicado: boolean) {
@@ -424,13 +495,13 @@ export async function excluirCalendario(
     return { error: 'Calendário não encontrado.' }
   }
 
-  // Busca entradas para limpar imagens do Storage
+  // Busca entradas para limpar imagens e documentos do Storage
   const { data: entradas } = await supabase
     .from('entradas')
-    .select('imagens')
+    .select('imagens, documentos')
     .eq('calendario_id', calendarioId)
 
-  // Limpa imagens do Storage (best-effort)
+  // Limpa arquivos do Storage (best-effort)
   if (entradas && entradas.length > 0) {
     const paths: string[] = []
     for (const e of entradas) {
@@ -438,6 +509,13 @@ export async function excluirCalendario(
       if (imgs) {
         for (const url of imgs) {
           const p = extrairPathStorage(url)
+          if (p) paths.push(p)
+        }
+      }
+      const docs = e.documentos as DocumentoPost[] | null
+      if (docs) {
+        for (const doc of docs) {
+          const p = doc?.url ? extrairPathStorage(doc.url) : null
           if (p) paths.push(p)
         }
       }
@@ -486,7 +564,7 @@ export async function excluirEntrada(
   // Busca a entrada para verificar que existe e obter dados para o log
   const { data: entrada, error: fetchErr } = await supabase
     .from('entradas')
-    .select('id, numero, tema, data_post, calendario_id, imagens')
+    .select('id, numero, tema, data_post, calendario_id, imagens, documentos')
     .eq('id', entradaId)
     .single()
 
@@ -494,10 +572,15 @@ export async function excluirEntrada(
     return { error: 'Entrada não encontrada.' }
   }
 
-  // Limpa imagens do Storage (best-effort)
+  // Limpa arquivos do Storage (best-effort)
   const imgs = entrada.imagens as string[] | null
-  if (imgs && imgs.length > 0) {
-    const paths = imgs
+  const docs = entrada.documentos as DocumentoPost[] | null
+  const urlsArquivos: string[] = [
+    ...(imgs ?? []),
+    ...(docs ?? []).map((d) => d?.url).filter((u): u is string => typeof u === 'string'),
+  ]
+  if (urlsArquivos.length > 0) {
+    const paths = urlsArquivos
       .map(extrairPathStorage)
       .filter((p): p is string => p !== null)
     if (paths.length > 0) {

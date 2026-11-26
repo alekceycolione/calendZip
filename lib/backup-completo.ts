@@ -1,8 +1,18 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { processarImagensEmLote } from './image-processor'
 import { nomeArquivoBackup, formatarDataPtBr } from './utils-backup'
+import { sanitizarNomeArquivo } from './utils-storage'
+import { ehColunaAusente } from './supabase/erros'
+import type { DocumentoPost } from './supabase/database.types'
 
 const BUCKET = 'postagens'
+
+const MIME_DOCUMENTO: Record<DocumentoPost['tipo'], string> = {
+  png: 'image/png',
+  svg: 'image/svg+xml',
+  mp4: 'video/mp4',
+  html: 'text/html',
+}
 
 export type ExportCompleto = {
   version: '2.0'
@@ -18,6 +28,8 @@ export type ExportCompleto = {
     eventos: number
     imagens_referenciadas: number
     imagens_incorporadas: number
+    documentos_referenciados: number
+    documentos_incorporados: number
   }
   clientes: Array<{ id: string; nome: string; created_at: string }>
   usuarios: Array<{
@@ -55,6 +67,9 @@ export type ExportCompleto = {
     horario_sugerido: string | null
     status: 'planejado' | 'alterado' | 'aprovado' | 'publicado'
     imagens: string[]
+    documentos: DocumentoPost[]
+    nota: number | null
+    modificacoes: string | null
     created_at: string
     updated_at: string
   }>
@@ -97,6 +112,8 @@ export type ImportResult = {
   errors: string[]
   imagensReUpadas: number
   imagensMantidas: number
+  documentosReUpados: number
+  documentosMantidos: number
 }
 
 type AdminClient = SupabaseClient
@@ -105,12 +122,16 @@ export async function gerarExportCompleto(
   admin: AdminClient,
   geradoEm: string,
   geradoPor: string
-): Promise<{ json: ExportCompleto; imagens: Array<{ nome: string; data: Buffer }> }> {
+): Promise<{
+  json: ExportCompleto
+  imagens: Array<{ nome: string; data: Buffer }>
+  documentos: Array<{ nome: string; data: Buffer }>
+}> {
   const [clientes, usuarios, calendarios, entradas, alteracoes, eventos] = await Promise.all([
     admin.from('clientes').select('id, nome, created_at'),
     admin.from('usuarios').select('id, nome, email, papel, cliente_id, ativo, created_at'),
     admin.from('calendarios').select('id, cliente_id, titulo, created_at'),
-    admin.from('entradas').select('id, calendario_id, numero, data_post, hora_prevista, plataforma, pilar, tema, objetivo, formato, gancho, legenda, briefing, cta, compliance, hashtags, horario_sugerido, status, imagens, created_at, updated_at'),
+    admin.from('entradas').select('*'),
     admin.from('alteracoes').select('id, entrada_id, usuario_id, diff, criado_em'),
     admin.from('eventos').select('id, tipo, descricao, usuario_id, metadata, criado_em'),
   ])
@@ -140,6 +161,28 @@ export async function gerarExportCompleto(
     }
   }
 
+  // Documentos: baixados direto da URL. Não passam pelo processador de
+  // imagens (sharp) porque mp4 e html não são imagens.
+  const todasDocsUrls = entList.flatMap((e) =>
+    (e.documentos || []).map((d) => d.url)
+  )
+  const documentosBaixados = await baixarArquivosEmLote(todasDocsUrls, 5)
+
+  const documentosInventario: Array<{ nome: string; data: Buffer }> = []
+  let cursorDoc = 0
+  for (const e of entList) {
+    const docs = e.documentos || []
+    for (let i = 0; i < docs.length; i++) {
+      const doc = docs[i]
+      const data = documentosBaixados[cursorDoc++]
+      if (!data) continue
+      const baseSemExt = doc.nome.replace(/\.[^.]+$/, '')
+      const ext = doc.nome.match(/\.[^.]+$/)?.[0] || ''
+      const nome = `documents/${e.calendario_id}/${e.id}_${i + 1}_${sanitizarNomeArquivo(baseSemExt)}${ext}`
+      documentosInventario.push({ nome, data })
+    }
+  }
+
   const json: ExportCompleto = {
     version: '2.0',
     tipo: 'calendZip-export-completo',
@@ -154,6 +197,8 @@ export async function gerarExportCompleto(
       eventos: evtList.length,
       imagens_referenciadas: todasUrls.length,
       imagens_incorporadas: imagensInventario.length,
+      documentos_referenciados: todasDocsUrls.length,
+      documentos_incorporados: documentosInventario.length,
     },
     clientes: cliList,
     usuarios: usrList,
@@ -165,11 +210,12 @@ export async function gerarExportCompleto(
       'Este arquivo é um snapshot COMPLETO do banco de dados.',
       'Para restaurar: use a função importarBanco() ou escreva um script que faça UPSERT em cada tabela com os IDs originais.',
       'As imagens estão em images/<calendario_id>/<entrada_id>_<idx>_<nome-original.ext> no ZIP. As URLs no campo "imagens" das entradas apontam para o Supabase Storage.',
+      'Os documentos (png, svg, mp4, html) estão em documents/<calendario_id>/<entrada_id>_<idx>_<nome-original.ext>. As URLs no campo "documentos" das entradas apontam para o Supabase Storage.',
       'Ordem de restauração: clientes → usuarios → calendarios → entradas → alteracoes → eventos (respeitando FKs).',
     ],
   }
 
-  return { json, imagens: imagensInventario }
+  return { json, imagens: imagensInventario, documentos: documentosInventario }
 }
 
 export async function importarBanco(
@@ -184,6 +230,8 @@ export async function importarBanco(
     errors: [],
     imagensReUpadas: 0,
     imagensMantidas: 0,
+    documentosReUpados: 0,
+    documentosMantidos: 0,
   }
 
   if (data.tipo !== 'calendZip-export-completo') {
@@ -208,9 +256,24 @@ export async function importarBanco(
   for (const t of tabelas) {
     if (t.dados.length === 0) continue
     try {
-      const res = opcoes.sobrescrever
+      let res = opcoes.sobrescrever
         ? await admin.from(t.label).upsert(t.dados, { onConflict: 'id', ignoreDuplicates: false })
         : await admin.from(t.label).insert(t.dados)
+
+      // Backup gerado depois da migration 0015 restaurado em um banco que ainda
+      // não tem essas colunas: tenta de novo sem os campos de revisão para não
+      // perder o resto do restore.
+      if (res.error && t.label === 'entradas' && ehColunaAusente(res.error)) {
+        const semRevisao = t.dados.map(
+          ({ documentos, nota, modificacoes, ...resto }) => resto
+        )
+        res = opcoes.sobrescrever
+          ? await admin
+              .from(t.label)
+              .upsert(semRevisao, { onConflict: 'id', ignoreDuplicates: false })
+          : await admin.from(t.label).insert(semRevisao)
+      }
+
       if (res.error) {
         result.errors.push(`${t.label}: ${res.error.message}`)
         result.skipped[t.key] = t.dados.length
@@ -233,6 +296,37 @@ export function nomeArquivoExportCompleto(geradoEm: string): string {
 }
 
 export type ImagemZip = { zipPath: string; data: Buffer; mimeType: string }
+
+/** Baixa um arquivo pela URL pública do bucket. Retorna null em caso de falha. */
+async function baixarArquivo(url: string): Promise<Buffer | null> {
+  try {
+    const res = await fetch(url)
+    if (!res.ok) return null
+    return Buffer.from(await res.arrayBuffer())
+  } catch {
+    return null
+  }
+}
+
+/** Versão em lote do download, com concorrência limitada. */
+async function baixarArquivosEmLote(
+  urls: string[],
+  concurrency = 5
+): Promise<Array<Buffer | null>> {
+  const results: Array<Buffer | null> = new Array(urls.length).fill(null)
+  let cursor = 0
+
+  async function worker() {
+    while (cursor < urls.length) {
+      const i = cursor++
+      results[i] = await baixarArquivo(urls[i])
+    }
+  }
+
+  const workers = Array.from({ length: Math.min(concurrency, urls.length) }, () => worker())
+  await Promise.all(workers)
+  return results
+}
 
 /**
  * Re-upa imagens para o Supabase Storage e atualiza as URLs em `entradas`.
@@ -306,5 +400,79 @@ export async function reUploadImagens(
     entradas: entradasAtualizadas,
     reUpadas: reUpadasSet.size,
     mantidas: totalUrls - reUpadasSet.size,
+  }
+}
+
+/**
+ * Re-upa os documentos (png, svg, mp4, html) para o Supabase Storage e
+ * atualiza as URLs em `entradas.documentos`.
+ * O ZIP path segue o padrão do export: `documents/<calendario_id>/<entrada_id>_<idx>_<basename><ext>`.
+ */
+export async function reUploadDocumentos(
+  admin: SupabaseClient,
+  entradas: ExportCompleto['entradas'],
+  documentosZip: ImagemZip[]
+): Promise<{
+  entradas: ExportCompleto['entradas']
+  reUpados: number
+  mantidos: number
+}> {
+  const mapa = new Map<string, ImagemZip>()
+  for (const doc of documentosZip) {
+    mapa.set(doc.zipPath, doc)
+  }
+
+  const reUpadosSet = new Set<string>()
+  const entradasAtualizadas: ExportCompleto['entradas'] = []
+
+  for (const entrada of entradas) {
+    const docsAntigos = entrada.documentos || []
+    if (docsAntigos.length === 0) {
+      entradasAtualizadas.push(entrada)
+      continue
+    }
+
+    const docsNovos: DocumentoPost[] = []
+    for (let i = 0; i < docsAntigos.length; i++) {
+      const doc = docsAntigos[i]
+      const expectedPath = `documents/${entrada.calendario_id}/${entrada.id}_${i + 1}_`
+      const fileEntry = [...mapa.entries()].find(([p]) => p.startsWith(expectedPath))
+
+      if (!fileEntry) {
+        docsNovos.push(doc)
+        continue
+      }
+
+      const [, arquivo] = fileEntry
+      const novoPath = `${entrada.calendario_id}/doc_${entrada.id}_${Date.now()}_${i + 1}.${doc.tipo}`
+
+      try {
+        const { error } = await admin.storage
+          .from(BUCKET)
+          .upload(novoPath, arquivo.data, {
+            contentType: MIME_DOCUMENTO[doc.tipo] ?? 'application/octet-stream',
+            cacheControl: '3600',
+            upsert: true,
+          })
+        if (error) {
+          docsNovos.push(doc)
+          continue
+        }
+        const { data: pub } = admin.storage.from(BUCKET).getPublicUrl(novoPath)
+        docsNovos.push({ ...doc, url: pub.publicUrl })
+        reUpadosSet.add(arquivo.zipPath)
+      } catch {
+        docsNovos.push(doc)
+      }
+    }
+
+    entradasAtualizadas.push({ ...entrada, documentos: docsNovos })
+  }
+
+  const totalDocs = entradas.reduce((s, e) => s + (e.documentos?.length || 0), 0)
+  return {
+    entradas: entradasAtualizadas,
+    reUpados: reUpadosSet.size,
+    mantidos: totalDocs - reUpadosSet.size,
   }
 }

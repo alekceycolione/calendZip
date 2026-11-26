@@ -1,3 +1,18 @@
+/**
+ * Artefato de uma postagem (png, svg, mp4, html) guardado em `entradas.documentos`.
+ *
+ * `url` é a URL pública no bucket "postagens" do Supabase Storage.
+ * `nota` é a avaliação individual do cliente (1-5); null = ainda não avaliado.
+ */
+export type DocumentoPost = {
+  id: string
+  nome: string
+  tipo: 'png' | 'svg' | 'mp4' | 'html'
+  url: string
+  tamanho: number | null
+  nota: number | null
+}
+
 export type Database = {
   public: {
     Tables: {
@@ -108,6 +123,9 @@ export type Database = {
           hashtags: string | null
           video_path: string | null
           horario_sugerido: string | null
+          documentos: DocumentoPost[]
+          nota: number | null
+          modificacoes: string | null
           created_at: string
           updated_at: string
         }
@@ -132,6 +150,9 @@ export type Database = {
           hashtags?: string | null
           video_path?: string | null
           horario_sugerido?: string | null
+          documentos?: DocumentoPost[]
+          nota?: number | null
+          modificacoes?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -156,6 +177,9 @@ export type Database = {
           hashtags?: string | null
           video_path?: string | null
           horario_sugerido?: string | null
+          documentos?: DocumentoPost[]
+          nota?: number | null
+          modificacoes?: string | null
           created_at?: string
           updated_at?: string
         }

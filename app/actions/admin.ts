@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { createClient, createAdminClient } from '@/lib/supabase/server'
 import { requireAdmin } from '@/lib/auth'
-import { importarBanco, reUploadImagens, type ExportCompleto, type ImportResult, type ImagemZip } from '@/lib/backup-completo'
+import { importarBanco, reUploadImagens, reUploadDocumentos, type ExportCompleto, type ImportResult, type ImagemZip } from '@/lib/backup-completo'
 import { registrarEvento } from '@/lib/events'
 import * as XLSX from 'xlsx'
 import type { AdminUserAttributes } from '@supabase/supabase-js'
@@ -858,28 +858,34 @@ export async function importarBancoCompletoZip(formData: FormData): Promise<Impo
   }
 
   const files = formData.getAll('images').filter((f): f is File => f instanceof File)
-  const imagensZip: ImagemZip[] = await Promise.all(
+  const todosZip: ImagemZip[] = await Promise.all(
     files.map(async (f) => ({
       zipPath: typeof f.name === 'string' ? f.name : '',
       data: Buffer.from(await f.arrayBuffer()),
       mimeType: f.type || 'application/octet-stream',
     }))
   )
+  const imagensZip = todosZip.filter((f) => f.zipPath.startsWith('images/'))
+  const documentosZip = todosZip.filter((f) => f.zipPath.startsWith('documents/'))
 
   const { entradas, reUpadas, mantidas } = await reUploadImagens(
     supabaseAdmin,
     parsed.entradas,
     imagensZip
   )
-  const dataAtualizado: ExportCompleto = { ...parsed, entradas }
+  const { entradas: entradasComDocs, reUpados: docsReUpados, mantidos: docsMantidos } =
+    await reUploadDocumentos(supabaseAdmin, entradas, documentosZip)
+  const dataAtualizado: ExportCompleto = { ...parsed, entradas: entradasComDocs }
 
   const result = await importarBanco(supabaseAdmin, dataAtualizado, { sobrescrever: true })
   result.imagensReUpadas = reUpadas
   result.imagensMantidas = mantidas
+  result.documentosReUpados = docsReUpados
+  result.documentosMantidos = docsMantidos
 
   await registrarEvento({
     tipo: 'importar_backup',
-    descricao: `Importação de backup (${result.inserted.entradas} entradas, ${reUpadas} imagens re-upadas)`,
+    descricao: `Importação de backup (${result.inserted.entradas} entradas, ${reUpadas} imagens re-upadas, ${docsReUpados} documentos re-upados)`,
     usuarioId: profile.id,
     metadata: {
       ...result.inserted,
@@ -887,6 +893,8 @@ export async function importarBancoCompletoZip(formData: FormData): Promise<Impo
       errors: result.errors,
       imagens_re_upadas: reUpadas,
       imagens_mantidas: mantidas,
+      documentos_re_upados: docsReUpados,
+      documentos_mantidos: docsMantidos,
       origem: parsed.geradoEm,
     },
   })
@@ -904,6 +912,8 @@ function emptyResult(errors: string[]): ImportResult {
     errors,
     imagensReUpadas: 0,
     imagensMantidas: 0,
+    documentosReUpados: 0,
+    documentosMantidos: 0,
   }
 }
 

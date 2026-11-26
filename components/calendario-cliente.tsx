@@ -6,7 +6,7 @@ import { format, parseISO } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
 import { toast } from 'sonner'
 import { salvarAlteracoes, excluirEntrada } from '@/app/actions/calendario'
-import type { Database } from '@/lib/supabase/database.types'
+import type { Database, DocumentoPost } from '@/lib/supabase/database.types'
 import { useRouter } from 'next/navigation'
 
 import { Button } from '@/components/ui/button'
@@ -29,10 +29,12 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Edit2, Save, RotateCcw, Smartphone, Newspaper, ArrowUpDown, ArrowUp, ArrowDown, ImageOff, Trash2, Hash, Film, Clock, Download, AlertTriangle } from 'lucide-react'
+import { Edit2, Save, RotateCcw, Smartphone, Newspaper, ArrowUpDown, ArrowUp, ArrowDown, ImageOff, Trash2, Hash, Film, Clock, Download, AlertTriangle, Star, FileStack, FileImage, FileCode, FileText, FileVideo, Eye, MessageSquare } from 'lucide-react'
 import { CalendarioKanban } from '@/components/calendario-kanban'
 import { copiarCaminho } from '@/lib/copy-path'
 import { baixarEntradaComoJson } from '@/lib/export-entrada'
+import { sanitizarNomeArquivo } from '@/lib/utils-storage'
+import { cn } from '@/lib/utils'
 
 type Entrada = Database['public']['Tables']['entradas']['Row']
 
@@ -47,6 +49,61 @@ const statusCor = {
   alterado: 'bg-amber-100 text-amber-800',
   aprovado: 'bg-sky-100 text-sky-800',
   publicado: 'bg-emerald-100 text-emerald-800',
+}
+
+const TIPOS_DOCUMENTO = ['png', 'svg', 'mp4', 'html'] as const
+type TipoDocumento = (typeof TIPOS_DOCUMENTO)[number]
+
+const documentoIcone: Record<TipoDocumento, React.ReactNode> = {
+  png: <FileImage className="h-4 w-4" />,
+  svg: <FileCode className="h-4 w-4" />,
+  mp4: <FileVideo className="h-4 w-4" />,
+  html: <FileText className="h-4 w-4" />,
+}
+
+function detectarTipoDocumento(nome: string): TipoDocumento | null {
+  const ext = nome.split('.').pop()?.toLowerCase() ?? ''
+  return (TIPOS_DOCUMENTO as readonly string[]).includes(ext)
+    ? (ext as TipoDocumento)
+    : null
+}
+
+function formatarBytes(bytes: number | null | undefined): string {
+  if (!bytes || bytes <= 0) return '—'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function novoIdDocumento(): string {
+  return `doc_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+}
+
+/**
+ * Compara valores vindos do banco com valores em edição.
+ * Arrays/objetos (imagens, documentos) são comparados por conteúdo — sem isso
+ * toda linha apareceria como "alteração pendente" mesmo sem mudança real.
+ * A stringify é estável (chaves ordenadas) para não depender da ordem das
+ * chaves do JSONB.
+ */
+function valoresIguais(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (a === null || a === undefined || b === null || b === undefined) return false
+  if (typeof a === 'object' && typeof b === 'object') {
+    return stringifyEstavel(a) === stringifyEstavel(b)
+  }
+  return false
+}
+
+function stringifyEstavel(valor: unknown): string {
+  if (valor === null || typeof valor !== 'object') return JSON.stringify(valor) ?? 'null'
+  if (Array.isArray(valor)) {
+    return `[${valor.map(stringifyEstavel).join(',')}]`
+  }
+  const chaves = Object.keys(valor as Record<string, unknown>).sort()
+  return `{${chaves
+    .map((k) => `${JSON.stringify(k)}:${stringifyEstavel((valor as Record<string, unknown>)[k])}`)
+    .join(',')}}`
 }
 
 function normalizarImagens(imagens: unknown): string[] {
@@ -98,6 +155,8 @@ export function CalendarioCliente({
   const [isPending, startTransition] = useTransition()
   const [confirmandoExclusao, setConfirmandoExclusao] = useState<string | null>(null)
   const [isUploading, setIsUploading] = useState(false)
+  const [isUploadingDocs, setIsUploadingDocs] = useState(false)
+  const [documentoPreview, setDocumentoPreview] = useState<DocumentoPost | null>(null)
   const router = useRouter()
 
   const supabase = useMemo(() => createClient(), [])
@@ -166,8 +225,116 @@ export function CalendarioCliente({
     }
   }
 
-  const [sortField, setSortField] = useState<keyof Entrada>('data_post')
+  // ---------------------------------------------------------------
+  // Documentos da postagem (png, svg, mp4, html)
+  // ---------------------------------------------------------------
 
+  const valorAtivoDocumentos = (entrada: Entrada | null): DocumentoPost[] => {
+    if (!entrada) return []
+    const emEdicao = edicoes[entrada.id]?.documentos
+    if (emEdicao !== undefined) return emEdicao
+    return Array.isArray(entrada.documentos) ? entrada.documentos : []
+  }
+
+  const valorAtivoNota = (entrada: Entrada | null): number | null => {
+    if (!entrada) return null
+    const emEdicao = edicoes[entrada.id]?.nota
+    if (emEdicao !== undefined) return emEdicao ?? null
+    return entrada.nota ?? null
+  }
+
+  const alterarDocumentos = (docs: DocumentoPost[]) => {
+    if (!entradaAtiva) return
+    setEdicoes((prev) => ({
+      ...prev,
+      [entradaAtiva.id]: { ...prev[entradaAtiva.id], documentos: docs },
+    }))
+  }
+
+  const alterarNota = (nota: number | null) => {
+    if (!entradaAtiva) return
+    setEdicoes((prev) => ({
+      ...prev,
+      [entradaAtiva.id]: { ...prev[entradaAtiva.id], nota },
+    }))
+  }
+
+  const handleUploadDocumentos = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files
+    if (!files || files.length === 0 || !entradaAtiva) return
+
+    setIsUploadingDocs(true)
+    try {
+      const novos: DocumentoPost[] = []
+
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i]
+        const tipo = detectarTipoDocumento(file.name)
+
+        if (!tipo) {
+          toast.error(`"${file.name}" não tem formato aceito (png, svg, mp4, html).`)
+          continue
+        }
+
+        const nomeBase = file.name.replace(/\.[^.]+$/, '')
+        const fileName = `${calendarioId}/doc_${entradaAtiva.id}_${Date.now()}_${i}_${sanitizarNomeArquivo(nomeBase)}.${tipo}`
+
+        const { error } = await supabase.storage
+          .from('postagens')
+          .upload(fileName, file, {
+            cacheControl: '3600',
+            upsert: true,
+          })
+
+        if (error) {
+          toast.error(`Erro ao enviar ${file.name}: ${error.message}`)
+          continue
+        }
+
+        const { data: { publicUrl } } = supabase.storage
+          .from('postagens')
+          .getPublicUrl(fileName)
+
+        novos.push({
+          id: novoIdDocumento(),
+          nome: file.name,
+          tipo,
+          url: publicUrl,
+          tamanho: file.size,
+          nota: null,
+        })
+      }
+
+      if (novos.length > 0) {
+        const atuais = valorAtivoDocumentos(entradaAtiva)
+        alterarDocumentos([...atuais, ...novos])
+        toast.success(`${novos.length} documento(s) adicionado(s). Salve para gravar.`)
+      }
+    } catch (err) {
+      toast.error('Erro inesperado: ' + (err instanceof Error ? err.message : String(err)))
+    } finally {
+      setIsUploadingDocs(false)
+      e.target.value = ''
+    }
+  }
+
+  const removerDocumento = (docId: string) => {
+    if (!entradaAtiva) return
+    const atuais = valorAtivoDocumentos(entradaAtiva)
+    alterarDocumentos(atuais.filter((d) => d.id !== docId))
+    if (documentoPreview?.id === docId) setDocumentoPreview(null)
+  }
+
+  const alterarNotaDocumento = (docId: string, nota: number | null) => {
+    if (!entradaAtiva) return
+    alterarDocumentos(
+      valorAtivoDocumentos(entradaAtiva).map((d) =>
+        d.id === docId ? { ...d, nota } : d
+      )
+    )
+  }
+
+  const [sortField, setSortField] = useState<keyof Entrada>('data_post')
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc')
 
   const handleSort = (field: keyof Entrada) => {
@@ -218,7 +385,9 @@ export function CalendarioCliente({
     return Object.entries(edicoes).filter(([id, campos]) => {
       const original = entradas.find((e) => e.id === id)
       if (!original) return false
-      return Object.entries(campos).some(([chave, valor]) => original[chave as keyof Entrada] !== valor)
+      return Object.entries(campos).some(([chave, valor]) =>
+        !valoresIguais(original[chave as keyof Entrada], valor)
+      )
     })
   }, [edicoes, entradas])
 
@@ -234,6 +403,9 @@ export function CalendarioCliente({
         setEntradaAtiva(null)
         router.refresh()
         toast.success(`${result.salvas} alteração(ões) salva(s)`)
+        if (result.avisos?.length) {
+          toast.warning(result.avisos.join(' '))
+        }
       }
     })
   }
@@ -387,6 +559,15 @@ export function CalendarioCliente({
                 <TableHead className="w-24">
                   <span className="flex items-center gap-1">Vídeo</span>
                 </TableHead>
+                <TableHead className="w-28">
+                  <span className="flex items-center gap-1">
+                    <FileStack className="h-3 w-3" />
+                    Documentos
+                  </span>
+                </TableHead>
+                <TableHead className="w-24">
+                  <span className="flex items-center gap-1">Modificações</span>
+                </TableHead>
                 <TableHead 
                   className="cursor-pointer hover:bg-accent/50 select-none transition-colors"
                   onClick={() => handleSort('status')}
@@ -452,6 +633,63 @@ export function CalendarioCliente({
                             <Film className="h-3 w-3" />
                             Vídeo
                           </button>
+                        )
+                      })()}
+                    </TableCell>
+                    <TableCell>
+                      {(() => {
+                        const docs =
+                          edicoes[entrada.id]?.documentos ?? entrada.documentos ?? []
+                        const nota =
+                          edicoes[entrada.id]?.nota ?? entrada.nota ?? null
+                        const total = Array.isArray(docs) ? docs.length : 0
+                        if (total === 0 && !nota) {
+                          return (
+                            <span className="text-xs text-muted-foreground/60 italic">
+                              —
+                            </span>
+                          )
+                        }
+                        return (
+                          <div className="flex items-center gap-2">
+                            <span className="inline-flex items-center gap-1 text-xs font-medium tabular-nums">
+                              <FileStack className="h-3 w-3" />
+                              {total}
+                            </span>
+                            {nota ? (
+                              <span
+                                className="inline-flex items-center gap-0.5 text-xs font-medium text-amber-600 dark:text-amber-400"
+                                title={`Nota ${nota} de 5`}
+                              >
+                                <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                                {nota}
+                              </span>
+                            ) : null}
+                          </div>
+                        )
+                      })()}
+                    </TableCell>
+                    <TableCell>
+                      {(() => {
+                        const mods =
+                          edicoes[entrada.id]?.modificacoes ??
+                          entrada.modificacoes ??
+                          ''
+                        if (!mods || !mods.trim()) {
+                          return (
+                            <span className="text-xs text-muted-foreground/60 italic">
+                              —
+                            </span>
+                          )
+                        }
+                        return (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-400"
+                            title={mods}
+                          >
+                            <MessageSquare className="h-3 w-3" />
+                            Pedido
+                          </span>
                         )
                       })()}
                     </TableCell>
@@ -749,6 +987,116 @@ export function CalendarioCliente({
                   </p>
                 </div>
 
+                <div className="space-y-2">
+                  <Label className="flex items-center gap-2">
+                    <FileStack className="h-4 w-4" />
+                    Documentos da postagem
+                  </Label>
+                  <p className="text-[11px] text-muted-foreground">
+                    Arquivos finais para o cliente revisar (png, svg, mp4, html). O cliente
+                    abre, nota e comenta antes de aprovar.
+                  </p>
+
+                  {valorAtivoDocumentos(entradaAtiva).length > 0 && (
+                    <div className="space-y-2 rounded-lg border bg-muted/40 p-3">
+                      {valorAtivoDocumentos(entradaAtiva).map((doc) => (
+                        <div
+                          key={doc.id}
+                          className="flex flex-wrap items-center gap-3 rounded-md border bg-background px-3 py-2"
+                        >
+                          <span className="flex min-w-0 items-center gap-2 text-sm font-medium">
+                            {documentoIcone[doc.tipo]}
+                            <span className="truncate">{doc.nome}</span>
+                            <span className="text-xs font-normal text-muted-foreground">
+                              {formatarBytes(doc.tamanho)}
+                            </span>
+                          </span>
+                          <div className="ml-auto flex items-center gap-1">
+                            <NotaEstrelas
+                              valor={doc.nota}
+                              onChange={(n) => alterarNotaDocumento(doc.id, n)}
+                            />
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() =>
+                                setDocumentoPreview(
+                                  documentoPreview?.id === doc.id ? null : doc
+                                )
+                              }
+                            >
+                              <Eye className="mr-2 h-4 w-4" />
+                              {documentoPreview?.id === doc.id ? 'Ocultar' : 'Ver'}
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => removerDocumento(doc.id)}
+                              title={`Remover ${doc.nome}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                              <span className="sr-only">Remover documento {doc.nome}</span>
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {documentoPreview && (
+                    <DocumentoPreview doc={documentoPreview} />
+                  )}
+
+                  <div className="flex flex-col gap-2">
+                    <input
+                      type="file"
+                      accept=".png,.svg,.mp4,.html"
+                      multiple
+                      onChange={handleUploadDocumentos}
+                      disabled={isUploadingDocs}
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                    />
+                    {isUploadingDocs && (
+                      <p className="text-xs text-muted-foreground animate-pulse">
+                        Enviando documento(s)...
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <Label className="flex items-center gap-2">
+                    <Star className="h-4 w-4" />
+                    Nota da postagem
+                  </Label>
+                  <NotaEstrelas
+                    valor={valorAtivoNota(entradaAtiva)}
+                    onChange={alterarNota}
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Avaliação geral do post, de 1 a 5.
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="modificacoes" className="flex items-center gap-2">
+                    <MessageSquare className="h-4 w-4" />
+                    Modificações solicitadas
+                  </Label>
+                  <Textarea
+                    id="modificacoes"
+                    rows={4}
+                    value={valorAtivo(entradaAtiva, 'modificacoes')}
+                    onChange={(e) => alterarAtiva('modificacoes', e.target.value)}
+                    placeholder="O que você não gostou e o que quer trocar..."
+                    className="bg-orange-500/5"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Escreva aqui o que não aprovaria. O admin recebe esse texto
+                    junto com o histórico de alterações.
+                  </p>
+                </div>
+
                 {isAdmin && (
                   <div className="space-y-2">
                     <Label htmlFor="status">Status da publicação</Label>
@@ -784,6 +1132,11 @@ export function CalendarioCliente({
                       <option value="pendente">Pendente de aprovação</option>
                       <option value="aprovado">Aprovado por mim</option>
                     </select>
+                    <p className="text-[11px] text-muted-foreground">
+                      Antes de aprovar, abra os <span className="font-medium">documentos</span> da
+                      postagem e registre em <span className="font-medium">Modificações solicitadas</span>{' '}
+                      o que quiser mudar.
+                    </p>
                     <p className="text-[11px] text-muted-foreground">
                       Marque como aprovado para liberar a postagem para publicação.
                     </p>
@@ -985,6 +1338,93 @@ function DialogImage({
       <span className="absolute top-1 left-1 rounded-full bg-black/60 px-1.5 py-0.5 text-[10px] font-bold text-white">
         {index + 1}
       </span>
+    </div>
+  )
+}
+
+/**
+ * Nota de 1 a 5. Clicar na mesma estrela de novo limpa a nota.
+ */
+function NotaEstrelas({
+  valor,
+  onChange,
+}: {
+  valor: number | null
+  onChange: (nota: number | null) => void
+}) {
+  return (
+    <div className="flex items-center gap-0.5" role="group" aria-label="Nota de 1 a 5">
+      {[1, 2, 3, 4, 5].map((n) => (
+        <button
+          key={n}
+          type="button"
+          onClick={() => onChange(valor === n ? null : n)}
+          title={`${n} de 5`}
+          aria-label={`Dar nota ${n} de 5`}
+          className="rounded p-0.5 transition-colors hover:bg-muted"
+        >
+          <Star
+            className={cn(
+              'h-4 w-4',
+              valor && n <= valor
+                ? 'fill-amber-400 text-amber-400'
+                : 'text-muted-foreground/40'
+            )}
+          />
+        </button>
+      ))}
+      <span className="ml-1.5 text-xs tabular-nums text-muted-foreground">
+        {valor ? `${valor}/5` : 'sem nota'}
+      </span>
+    </div>
+  )
+}
+
+/**
+ * Prévia do documento enviado pelo admin.
+ *
+ * - png/svg: renderizado como imagem (SVG em <img> não executa script)
+ * - mp4: player nativo
+ * - html: iframe com sandbox vazio — scripts bloqueados de propósito
+ */
+function DocumentoPreview({ doc }: { doc: DocumentoPost }) {
+  return (
+    <div className="rounded-lg border bg-background p-3">
+      <p className="mb-2 flex items-center gap-2 text-xs font-medium text-muted-foreground">
+        {documentoIcone[doc.tipo]}
+        Prévia de {doc.nome}
+      </p>
+      {doc.tipo === 'mp4' ? (
+        <video src={doc.url} controls className="max-h-[420px] w-full rounded bg-black" />
+      ) : doc.tipo === 'html' ? (
+        <>
+          <iframe
+            src={doc.url}
+            title={`Prévia de ${doc.nome}`}
+            sandbox=""
+            className="h-[420px] w-full rounded border bg-white"
+          />
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            A prévia bloqueia scripts (sandbox). Abra o arquivo no navegador para ver o
+            resultado completo.
+          </p>
+        </>
+      ) : (
+        <img
+          src={doc.url}
+          alt={`Prévia de ${doc.nome}`}
+          className="max-h-[420px] w-auto max-w-full rounded border bg-white object-contain"
+        />
+      )}
+      <a
+        href={doc.url}
+        target="_blank"
+        rel="noreferrer"
+        className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-primary underline-offset-4 hover:underline"
+      >
+        <Download className="h-3 w-3" />
+        Abrir arquivo original
+      </a>
     </div>
   )
 }

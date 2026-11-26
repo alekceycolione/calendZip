@@ -1,6 +1,7 @@
 import { Document, Image, Page, Text, View, StyleSheet } from '@react-pdf/renderer'
 import { formatarDataPtBr, formatarDataHoraPtBr } from '@/lib/utils-backup'
 import type { ImagemProcessada } from '@/lib/image-processor'
+import type { DocumentoPost } from '@/lib/supabase/database.types'
 
 type Entrada = {
   id: string
@@ -22,6 +23,9 @@ type Entrada = {
   status: string
   imagens: string[] | null
   imagensProcessadas?: ImagemProcessada[]
+  documentos?: DocumentoPost[]
+  nota?: number | null
+  modificacoes?: string | null
   created_at: string
   updated_at: string
 }
@@ -659,6 +663,12 @@ export function BackupDocument(props: BackupDocumentProps) {
                 {statusLabel(e.status)}
               </Text>
             </View>
+            {e.nota ? (
+              <View style={styles.fieldRow}>
+                <Text style={styles.fieldLabel}>Nota</Text>
+                <Text style={styles.fieldValue}>{e.nota} de 5</Text>
+              </View>
+            ) : null}
             <View style={styles.fieldRow}>
               <Text style={styles.fieldLabel}>Formato</Text>
               <Text style={styles.fieldValue}>{e.formato || '—'}</Text>
@@ -716,6 +726,30 @@ export function BackupDocument(props: BackupDocumentProps) {
                   <Text style={styles.fieldBlockLabel}>Hashtags</Text>
                   <View style={styles.fieldBlockBox}>
                     <Text style={styles.fieldBlockValue}>{e.hashtags}</Text>
+                  </View>
+                </View>
+              )}
+
+              {e.documentos && e.documentos.length > 0 && (
+                <View style={styles.fieldBlock}>
+                  <Text style={styles.fieldBlockLabel}>
+                    Documentos ({e.documentos.length})
+                  </Text>
+                  <View style={styles.fieldBlockBox}>
+                    {e.documentos.map((d) => (
+                      <Text key={d.id} style={styles.fieldBlockValue}>
+                        {d.nome} ({d.tipo}){d.nota ? ` — nota ${d.nota} de 5` : ''}
+                      </Text>
+                    ))}
+                  </View>
+                </View>
+              )}
+
+              {e.modificacoes && (
+                <View style={styles.fieldBlock}>
+                  <Text style={styles.fieldBlockLabel}>Modificações solicitadas</Text>
+                  <View style={styles.fieldBlockBox}>
+                    <Text style={styles.fieldBlockValue}>{e.modificacoes}</Text>
                   </View>
                 </View>
               )}

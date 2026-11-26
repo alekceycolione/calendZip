@@ -13,7 +13,7 @@ export async function GET() {
   const admin = await createAdminClient()
 
   try {
-    const { json, imagens } = await gerarExportCompleto(
+    const { json, imagens, documentos } = await gerarExportCompleto(
       admin,
       new Date().toISOString(),
       profile.email || profile.nome
@@ -32,6 +32,12 @@ export async function GET() {
       }
     }
 
+    if (documentos.length > 0) {
+      for (const doc of documentos) {
+        zip.file(doc.nome, doc.data)
+      }
+    }
+
     zip.file(
       'README.txt',
       `calendZip — Export Completo do Banco
@@ -44,6 +50,7 @@ Conteúdo
 --------
 - ${filenameJson} : dados completos em JSON (clientes, usuários, calendários, entradas, alterações, eventos)
 - images/         : pasta com as imagens originais (estrutura: <calendario_id>/<entrada_id>_<idx>_<nome>.<ext>)
+- documents/      : pasta com os documentos das postagens (png, svg, mp4, html) — mesma estrutura de images/
 - README.txt      : este arquivo
 
 Stats
@@ -56,6 +63,8 @@ Stats
 - Eventos: ${json.stats.eventos}
 - Imagens referenciadas: ${json.stats.imagens_referenciadas}
 - Imagens incorporadas: ${json.stats.imagens_incorporadas}
+- Documentos referenciados: ${json.stats.documentos_referenciados}
+- Documentos incorporados: ${json.stats.documentos_incorporados}
 
 Importação
 ----------

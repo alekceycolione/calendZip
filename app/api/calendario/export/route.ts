@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import * as XLSX from 'xlsx'
 import { createClient } from '@/lib/supabase/server'
 import { getProfile } from '@/lib/auth'
+import type { DocumentoPost } from '@/lib/supabase/database.types'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,6 +23,9 @@ type EntradaRow = {
   horario_sugerido: string | null
   status: string
   imagens: string[]
+  documentos: DocumentoPost[]
+  nota: number | null
+  modificacoes: string | null
 }
 
 function buildXlsx(entradas: EntradaRow[]): ArrayBuffer {
@@ -40,6 +44,9 @@ function buildXlsx(entradas: EntradaRow[]): ArrayBuffer {
     Compliance: e.compliance,
     Hashtags: e.hashtags ?? '',
     'Horário Sugerido': e.horario_sugerido ? e.horario_sugerido.slice(0, 5) : '',
+    Documentos: (e.documentos ?? []).map((d) => d.nome).join(', '),
+    Nota: e.nota ?? '',
+    Modificações: e.modificacoes ?? '',
     Status: e.status,
   }))
 
