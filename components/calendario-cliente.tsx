@@ -997,70 +997,91 @@ export function CalendarioCliente({
                     abre, nota e comenta antes de aprovar.
                   </p>
 
-                  {valorAtivoDocumentos(entradaAtiva).length > 0 && (
-                    <div className="space-y-2 rounded-lg border bg-muted/40 p-3">
-                      {valorAtivoDocumentos(entradaAtiva).map((doc) => (
-                        <div
-                          key={doc.id}
-                          className="flex flex-wrap items-center gap-3 rounded-md border bg-background px-3 py-2"
-                        >
-                          <span className="flex min-w-0 items-center gap-2 text-sm font-medium">
-                            {documentoIcone[doc.tipo]}
-                            <span className="truncate">{doc.nome}</span>
-                            <span className="text-xs font-normal text-muted-foreground">
-                              {formatarBytes(doc.tamanho)}
-                            </span>
-                          </span>
-                          <div className="ml-auto flex items-center gap-1">
-                            <NotaEstrelas
-                              valor={doc.nota}
-                              onChange={(n) => alterarNotaDocumento(doc.id, n)}
-                            />
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() =>
-                                setDocumentoPreview(
-                                  documentoPreview?.id === doc.id ? null : doc
-                                )
-                              }
+                  <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+                    {/* Coluna 1: lista de documentos + upload */}
+                    <div className="space-y-2">
+                      {valorAtivoDocumentos(entradaAtiva).length > 0 ? (
+                        <div className="max-h-[420px] space-y-2 overflow-y-auto rounded-lg border bg-muted/40 p-2">
+                          {valorAtivoDocumentos(entradaAtiva).map((doc) => (
+                            <div
+                              key={doc.id}
+                              className={cn(
+                                'flex flex-wrap items-center gap-2 rounded-md border bg-background px-3 py-2 transition-colors',
+                                documentoPreview?.id === doc.id &&
+                                  'border-primary/60 ring-1 ring-primary/30'
+                              )}
                             >
-                              <Eye className="mr-2 h-4 w-4" />
-                              {documentoPreview?.id === doc.id ? 'Ocultar' : 'Ver'}
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => removerDocumento(doc.id)}
-                              title={`Remover ${doc.nome}`}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                              <span className="sr-only">Remover documento {doc.nome}</span>
-                            </Button>
-                          </div>
+                              <span className="flex min-w-0 items-center gap-2 text-sm font-medium">
+                                {documentoIcone[doc.tipo]}
+                                <span className="truncate">{doc.nome}</span>
+                                <span className="text-xs font-normal text-muted-foreground">
+                                  {formatarBytes(doc.tamanho)}
+                                </span>
+                              </span>
+                              <div className="ml-auto flex items-center gap-1">
+                                <NotaEstrelas
+                                  valor={doc.nota}
+                                  onChange={(n) => alterarNotaDocumento(doc.id, n)}
+                                />
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() =>
+                                    setDocumentoPreview(
+                                      documentoPreview?.id === doc.id ? null : doc
+                                    )
+                                  }
+                                >
+                                  <Eye className="mr-2 h-4 w-4" />
+                                  {documentoPreview?.id === doc.id ? 'Ocultar' : 'Ver'}
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="text-destructive/60 hover:bg-destructive/10 hover:text-destructive"
+                                  onClick={() => removerDocumento(doc.id)}
+                                  title={`Remover ${doc.nome}`}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                  <span className="sr-only">Remover documento {doc.nome}</span>
+                                </Button>
+                              </div>
+                            </div>
+                          ))}
                         </div>
-                      ))}
+                      ) : (
+                        <div className="flex h-[120px] items-center justify-center rounded-lg border border-dashed text-xs text-muted-foreground">
+                          Nenhum documento enviado.
+                        </div>
+                      )}
+
+                      <div className="flex flex-col gap-2">
+                        <input
+                          type="file"
+                          accept=".png,.svg,.mp4,.html"
+                          multiple
+                          onChange={handleUploadDocumentos}
+                          disabled={isUploadingDocs}
+                          className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                        />
+                        {isUploadingDocs && (
+                          <p className="text-xs text-muted-foreground animate-pulse">
+                            Enviando documento(s)...
+                          </p>
+                        )}
+                      </div>
                     </div>
-                  )}
 
-                  {documentoPreview && (
-                    <DocumentoPreview doc={documentoPreview} />
-                  )}
-
-                  <div className="flex flex-col gap-2">
-                    <input
-                      type="file"
-                      accept=".png,.svg,.mp4,.html"
-                      multiple
-                      onChange={handleUploadDocumentos}
-                      disabled={isUploadingDocs}
-                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                    />
-                    {isUploadingDocs && (
-                      <p className="text-xs text-muted-foreground animate-pulse">
-                        Enviando documento(s)...
-                      </p>
-                    )}
+                    {/* Coluna 2: prévia do documento selecionado */}
+                    <div className="min-w-0">
+                      {documentoPreview ? (
+                        <DocumentoPreview doc={documentoPreview} />
+                      ) : (
+                        <div className="flex h-[420px] items-center justify-center rounded-lg border border-dashed text-xs text-muted-foreground">
+                          Selecione um documento para visualizar.
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -1314,7 +1335,7 @@ function DialogImage({
   const [error, setError] = useState(false)
 
   return (
-    <div className="relative aspect-square w-[540px] max-w-full shrink-0 overflow-hidden rounded-md border bg-background">
+    <div className="group relative aspect-square w-[540px] max-w-full shrink-0 overflow-hidden rounded-md border bg-background">
       {error ? (
         <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-muted/40 p-2 text-muted-foreground/60">
           <ImageOff className="h-5 w-5" aria-hidden="true" />
@@ -1331,7 +1352,7 @@ function DialogImage({
       <button
         type="button"
         onClick={onRemove}
-        className="absolute inset-0 flex items-center justify-center bg-black/55 text-xs font-medium text-white opacity-0 transition-opacity group-hover:opacity-100"
+        className="absolute inset-0 flex items-center justify-center bg-black/55 text-xs font-medium text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
       >
         Remover
       </button>
