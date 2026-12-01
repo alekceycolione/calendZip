@@ -11,6 +11,9 @@
  *         Total de campos no `payload.entrada`: 22.
  * - 1.2 — `documentos`, `nota` e `modificacoes` adicionados (migration 0015).
  *         Total de campos no `payload.entrada`: 25.
+ * - 1.3 — app v1.1.0: min navegador para preview de documentos HTML.
+ *         Nenhum campo novo; bump para marcar o formato vigente.
+ *         Total de campos no `payload.entrada`: 25.
  *
  * Uso: client-side only (precisa de `document` para o download).
  *
@@ -30,7 +33,7 @@ export type EntradaExportavel = {
   [key: string]: unknown
 }
 
-const SCHEMA_VERSION = '1.2'
+const SCHEMA_VERSION = '1.3'
 
 function slugDoTema(tema: unknown): string {
   if (typeof tema !== 'string' || tema.trim().length === 0) return 'sem-tema'

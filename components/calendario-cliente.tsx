@@ -29,8 +29,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Edit2, Save, RotateCcw, Smartphone, Newspaper, ArrowUpDown, ArrowUp, ArrowDown, ImageOff, Trash2, Hash, Film, Clock, Download, AlertTriangle, Star, FileStack, FileImage, FileCode, FileText, FileVideo, Eye, MessageSquare } from 'lucide-react'
+import { Edit2, Save, RotateCcw, Smartphone, Newspaper, ArrowUpDown, ArrowUp, ArrowDown, ImageOff, Trash2, Hash, Film, Clock, Download, AlertTriangle, Star, FileStack, FileImage, FileCode, FileText, FileVideo, Eye, MessageSquare, ExternalLink } from 'lucide-react'
 import { CalendarioKanban } from '@/components/calendario-kanban'
+import { MiniBrowser } from '@/components/mini-browser'
 import { copiarCaminho } from '@/lib/copy-path'
 import { baixarEntradaComoJson } from '@/lib/export-entrada'
 import { sanitizarNomeArquivo } from '@/lib/utils-storage'
@@ -1406,7 +1407,9 @@ function NotaEstrelas({
  *
  * - png/svg: renderizado como imagem (SVG em <img> não executa script)
  * - mp4: player nativo
- * - html: iframe com sandbox vazio — scripts bloqueados de propósito
+ * - html: mini navegador (componente `MiniBrowser`) — barra de URL, reload,
+ *   zoom e toggle desktop/mobile. Scripts são executados para que o HTML
+ *   apareça como no navegador real.
  */
 function DocumentoPreview({ doc }: { doc: DocumentoPost }) {
   return (
@@ -1418,18 +1421,7 @@ function DocumentoPreview({ doc }: { doc: DocumentoPost }) {
       {doc.tipo === 'mp4' ? (
         <video src={doc.url} controls className="max-h-[420px] w-full rounded bg-black" />
       ) : doc.tipo === 'html' ? (
-        <>
-          <iframe
-            src={doc.url}
-            title={`Prévia de ${doc.nome}`}
-            sandbox=""
-            className="h-[420px] w-full rounded border bg-white"
-          />
-          <p className="mt-2 text-[11px] text-muted-foreground">
-            A prévia bloqueia scripts (sandbox). Abra o arquivo no navegador para ver o
-            resultado completo.
-          </p>
-        </>
+        <MiniBrowser src={doc.url} nome={doc.nome} />
       ) : (
         <img
           src={doc.url}
@@ -1443,7 +1435,7 @@ function DocumentoPreview({ doc }: { doc: DocumentoPost }) {
         rel="noreferrer"
         className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-primary underline-offset-4 hover:underline"
       >
-        <Download className="h-3 w-3" />
+        <ExternalLink className="h-3 w-3" />
         Abrir arquivo original
       </a>
     </div>
