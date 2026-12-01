@@ -61,6 +61,30 @@ function formatZoom(z: Zoom): string {
  * Ex: https://xyz.supabase.co/storage/v1/object/public/postagens/a/b.html
  *   → postagens/a/b.html
  */
+/**
+ * Converte a URL publica do bucket "postagens" na rota `/api/documentos/...`.
+ *
+ * Necessario porque o CDN do Supabase Storage serve os arquivos como
+ * `text/plain` (com `nosniff`), o que faz o navegador mostrar o codigo-fonte
+ * do HTML em vez de renderizar. A rota devolve `text/html` de verdade.
+ */
+export function urlDoDocumento(src: string): string {
+  try {
+    const url = new URL(src)
+    const partes = url.pathname.split('/').filter(Boolean)
+    const bucket = partes.indexOf('postagens')
+    if (bucket >= 0) {
+      const resto = partes.slice(bucket + 1)
+      if (resto.length > 0) {
+        return '/api/documentos/' + resto.map(encodeURIComponent).join('/')
+      }
+    }
+  } catch {
+    // URL invalida — usa a original.
+  }
+  return src
+}
+
 function rotuloUrl(src: string, nome: string): string {
   try {
     const url = new URL(src)
@@ -120,6 +144,9 @@ export function MiniBrowser({ src, nome, className }: MiniBrowserProps) {
   }, [ajustarZoom])
 
   const rotulo = rotuloUrl(src, nome)
+
+  // URL servida pela rota do app (Content-Type correto para renderizar).
+  const urlProxied = urlDoDocumento(src)
 
   // Fator de escala do zoom (1 = 100%).
   const escala = zoom / 100
@@ -243,7 +270,7 @@ export function MiniBrowser({ src, nome, className }: MiniBrowserProps) {
 
         {/* ---------- Abrir em nova aba ---------- */}
         <a
-          href={src}
+          href={urlProxied}
           target="_blank"
           rel="noreferrer"
           title="Abrir em nova aba (sem sandbox)"
@@ -286,7 +313,7 @@ export function MiniBrowser({ src, nome, className }: MiniBrowserProps) {
           >
             <iframe
               key={reloadKey}
-              src={src}
+              src={urlProxied}
               title={`Prévia de ${nome}`}
               sandbox="allow-scripts allow-same-origin"
               className="block border-0"

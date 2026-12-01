@@ -35,6 +35,7 @@ import { MiniBrowser } from '@/components/mini-browser'
 import { copiarCaminho } from '@/lib/copy-path'
 import { baixarEntradaComoJson } from '@/lib/export-entrada'
 import { sanitizarNomeArquivo } from '@/lib/utils-storage'
+import { mimeDoDocumento } from '@/lib/documentos'
 import { cn } from '@/lib/utils'
 
 type Entrada = Database['public']['Tables']['entradas']['Row']
@@ -193,6 +194,10 @@ export function CalendarioCliente({
         const { error } = await supabase.storage
           .from('postagens')
           .upload(fileName, file, {
+            // `contentType` explicito: sem isso o Supabase serve o arquivo
+            // como `text/plain` e o navegador mostra o codigo-fonte em vez de
+            // renderizar (afeta principalmente SVG).
+            contentType: file.type || 'application/octet-stream',
             cacheControl: '3600',
             upsert: true
           })
@@ -280,9 +285,13 @@ export function CalendarioCliente({
         const nomeBase = file.name.replace(/\.[^.]+$/, '')
         const fileName = `${calendarioId}/doc_${entradaAtiva.id}_${Date.now()}_${i}_${sanitizarNomeArquivo(nomeBase)}.${tipo}`
 
+        // `contentType` explicito: sem isso o Supabase serve o arquivo como
+        // `text/plain` e o navegador mostra o codigo-fonte em vez de renderizar
+        // o HTML (ver lib/documentos.ts).
         const { error } = await supabase.storage
           .from('postagens')
           .upload(fileName, file, {
+            contentType: mimeDoDocumento(tipo) ?? 'application/octet-stream',
             cacheControl: '3600',
             upsert: true,
           })

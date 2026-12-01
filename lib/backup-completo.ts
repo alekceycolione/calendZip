@@ -2,17 +2,13 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { processarImagensEmLote } from './image-processor'
 import { nomeArquivoBackup, formatarDataPtBr } from './utils-backup'
 import { sanitizarNomeArquivo } from './utils-storage'
+import { MIME_DOCUMENTO } from './documentos'
 import { ehColunaAusente } from './supabase/erros'
 import type { DocumentoPost } from './supabase/database.types'
 
 const BUCKET = 'postagens'
 
-const MIME_DOCUMENTO: Record<DocumentoPost['tipo'], string> = {
-  png: 'image/png',
-  svg: 'image/svg+xml',
-  mp4: 'video/mp4',
-  html: 'text/html',
-}
+// Mapa de MIME types compartilhado com o upload (lib/documentos.ts).
 
 export type ExportCompleto = {
   version: '2.0'
