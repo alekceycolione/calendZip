@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
+import type { ProporcaoFormato } from '@/lib/proporcoes'
 
 /**
  * Mini navegador para visualizar documentos HTML enviados como artefatos da
@@ -44,11 +45,21 @@ type Zoom = (typeof ZOOMS)[number]
 const LARGURA_MOBILE = 390
 const ALTURA_MINIMA = 420
 
+/** Altura máxima da área de visualização (o frame ajusta a largura nela). */
+export const ALTURA_MAXIMA_PREVIEW = 560
+
 export type MiniBrowserProps = {
   /** URL pública do documento HTML (bucket `postagens`). */
   src: string
   /** Nome original do arquivo — exibido na barra de URL. */
   nome: string
+  /**
+   * Proporção da plataforma (ex: 4:5 post, 9:16 reel). Quando informada,
+   * o modo inicial é "Formato": o HTML renderiza num frame com essa
+   * proporção, ajustado para caber na altura máxima — como o post
+   * aparecerá no Instagram.
+   */
+  proporcao?: ProporcaoFormato | null
   className?: string
 }
 
@@ -98,15 +109,24 @@ function rotuloUrl(src: string, nome: string): string {
   return nome
 }
 
-export function MiniBrowser({ src, nome, className }: MiniBrowserProps) {
+type Modo = 'formato' | 'desktop' | 'mobile'
+
+export function MiniBrowser({ src, nome, proporcao, className }: MiniBrowserProps) {
   const [zoom, setZoom] = useState<Zoom>(100)
-  const [mobile, setMobile] = useState(false)
+  const [modo, setModo] = useState<Modo>(proporcao ? 'formato' : 'desktop')
   const [reloadKey, setReloadKey] = useState(0)
   const containerRef = useRef<HTMLDivElement>(null)
+  const areaRef = useRef<HTMLDivElement>(null)
 
   // Tamanho (em px de layout) que o iframe deve ter para preencher o
   // container depois de aplicado o zoom.
   const [iframeSize, setIframeSize] = useState({ largura: '100%', altura: '100%' })
+
+  // Tamanho visual do frame no modo "formato" (proporcao da plataforma).
+  const [frameSize, setFrameSize] = useState<{ largura: number; altura: number } | null>(null)
+
+  // Zoom visual total aplicado ao wrapper (fit do formato x zoom do usuario).
+  const [zoomVisual, setZoomVisual] = useState(1)
 
   const recarregar = useCallback(() => {
     setReloadKey((k) => k + 1)
@@ -151,19 +171,46 @@ export function MiniBrowser({ src, nome, className }: MiniBrowserProps) {
   // Fator de escala do zoom (1 = 100%).
   const escala = zoom / 100
 
-  // Mede o container para dimensionar o iframe em px de layout = container / zoom.
-  // Precisa ser em px (e nao %) porque `zoom` ja escala a caixa do wrapper:
-  // um percentual resolveria contra o tamanho JA escalado e o iframe colapsaria.
+  // Mede a area/container para dimensionar o iframe em px de layout =
+  // visual / zoom. Precisa ser em px (e nao %) porque `zoom` ja escala a
+  // caixa do wrapper: um percentual resolveria contra o tamanho JA escalado
+  // e o iframe colapsaria.
   useEffect(() => {
-    const container = containerRef.current
-    if (!container) return
+    const area = areaRef.current
+    const frame = containerRef.current
+    if (!area) return
 
     const medir = () => {
-      // getBoundingClientRect devolve o tamanho VISUAL do container (ja livre
-      // do zoom do wrapper filho). O iframe precisa de px de LAYOUT
+      if (modo === 'formato' && proporcao) {
+        // Frame com a proporcao da plataforma, ajustado para caber na
+        // altura maxima (ou na largura disponivel, a que limitar primeiro).
+        const avail = area.getBoundingClientRect()
+        if (!avail.width) return
+        const maxW = Math.max(120, avail.width - 16) // p-2 dos dois lados
+        const largura = Math.min(
+          maxW,
+          (ALTURA_MAXIMA_PREVIEW * proporcao.largura) / proporcao.altura
+        )
+        const altura = (largura * proporcao.altura) / proporcao.largura
+        setFrameSize({ largura, altura })
+
+        const vz = (largura / proporcao.largura) * escala
+        setZoomVisual(vz)
+        setIframeSize({
+          largura: `${largura / vz}px`,
+          altura: `${altura / vz}px`,
+        })
+        return
+      }
+
+      if (!frame) return
+      // getBoundingClientRect devolve o tamanho VISUAL do container (ja
+      // livre do zoom do wrapper filho). O iframe precisa de px de LAYOUT
       // = visual / zoom, porque o `zoom` do wrapper multiplica sua caixa.
-      const { width: largura, height: altura } = container.getBoundingClientRect()
+      const { width: largura, height: altura } = frame.getBoundingClientRect()
       if (!largura || !altura) return
+      setZoomVisual(escala)
+      setFrameSize(null)
       setIframeSize({
         largura: `${largura / escala}px`,
         altura: `${altura / escala}px`,
@@ -173,9 +220,10 @@ export function MiniBrowser({ src, nome, className }: MiniBrowserProps) {
     medir()
 
     const observer = new ResizeObserver(medir)
-    observer.observe(container)
+    observer.observe(area)
+    if (frame && frame !== area) observer.observe(frame)
     return () => observer.disconnect()
-  }, [escala, mobile])
+  }, [escala, modo, proporcao])
 
   return (
     <div
@@ -234,17 +282,34 @@ export function MiniBrowser({ src, nome, className }: MiniBrowserProps) {
           </button>
         </div>
 
-        {/* ---------- Viewport desktop/mobile ---------- */}
+        {/* ---------- Viewport formato/desktop/mobile ---------- */}
         <div className="flex shrink-0 items-center gap-0.5">
+          {proporcao && (
+            <button
+              type="button"
+              onClick={() => setModo('formato')}
+              title={`Formato da plataforma (${proporcao.rotulo})`}
+              aria-label={`Visualizar no formato da plataforma (${proporcao.rotulo})`}
+              aria-pressed={modo === 'formato'}
+              className={cn(
+                'inline-flex h-7 min-w-9 items-center justify-center rounded-md px-1.5 font-mono text-[10px] font-medium transition-colors',
+                modo === 'formato'
+                  ? 'bg-foreground/10 text-foreground'
+                  : 'text-muted-foreground hover:bg-foreground/10 hover:text-foreground'
+              )}
+            >
+              {proporcao.ratio}
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setMobile(false)}
+            onClick={() => setModo('desktop')}
             title="Desktop"
             aria-label="Visualizar como desktop"
-            aria-pressed={!mobile}
+            aria-pressed={modo === 'desktop'}
             className={cn(
               'inline-flex size-7 items-center justify-center rounded-md transition-colors',
-              !mobile
+              modo === 'desktop'
                 ? 'bg-foreground/10 text-foreground'
                 : 'text-muted-foreground hover:bg-foreground/10 hover:text-foreground'
             )}
@@ -253,13 +318,13 @@ export function MiniBrowser({ src, nome, className }: MiniBrowserProps) {
           </button>
           <button
             type="button"
-            onClick={() => setMobile(true)}
+            onClick={() => setModo('mobile')}
             title="Mobile"
             aria-label="Visualizar como mobile"
-            aria-pressed={mobile}
+            aria-pressed={modo === 'mobile'}
             className={cn(
               'inline-flex size-7 items-center justify-center rounded-md transition-colors',
-              mobile
+              modo === 'mobile'
                 ? 'bg-foreground/10 text-foreground'
                 : 'text-muted-foreground hover:bg-foreground/10 hover:text-foreground'
             )}
@@ -282,19 +347,20 @@ export function MiniBrowser({ src, nome, className }: MiniBrowserProps) {
       </div>
 
       {/* ---------- Área de visualização ---------- */}
-      <div className="flex justify-center overflow-hidden bg-muted/40 p-2">
+      <div ref={areaRef} className="flex justify-center overflow-hidden bg-muted/40 p-2">
         <div
           ref={containerRef}
           className={cn(
             'relative overflow-hidden rounded-md border bg-white shadow-sm transition-all',
-            mobile ? 'shrink-0' : 'w-full'
+            modo === 'desktop' ? 'w-full' : 'shrink-0'
           )}
           style={{
-            // "Viewport" do navegador em pixels de CSS: fixo no mobile (390px),
-            // largura disponível no desktop. Dar zoom NAO muda a largura da
-            // janela (como no navegador real).
-            width: mobile ? LARGURA_MOBILE : '100%',
-            height: ALTURA_MINIMA,
+            // "Viewport" do navegador em pixels de CSS: no formato, o frame
+            // da plataforma; no mobile, 390px fixos; no desktop, a largura
+            // disponível. Dar zoom NAO muda a largura da janela (como no
+            // navegador real).
+            width: modo === 'formato' && frameSize ? frameSize.largura : modo === 'mobile' ? LARGURA_MOBILE : '100%',
+            height: modo === 'formato' && frameSize ? frameSize.altura : ALTURA_MINIMA,
           }}
         >
           {/*
@@ -309,7 +375,7 @@ export function MiniBrowser({ src, nome, className }: MiniBrowserProps) {
           */}
           <div
             className="absolute inset-0"
-            style={{ zoom: escala }}
+            style={{ zoom: zoomVisual }}
           >
             <iframe
               key={reloadKey}
@@ -329,7 +395,11 @@ export function MiniBrowser({ src, nome, className }: MiniBrowserProps) {
       {/* ---------- Rodapé ---------- */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/60 px-2.5 py-1.5">
         <p className="text-[11px] text-muted-foreground">
-          {mobile ? `Viewport ${LARGURA_MOBILE}px (mobile)` : 'Viewport completo (desktop)'}
+          {modo === 'formato' && proporcao && frameSize
+            ? `Frame ${proporcao.largura}×${proporcao.altura} ajustado a ${Math.round(frameSize.largura)}×${Math.round(frameSize.altura)}px`
+            : modo === 'mobile'
+              ? `Viewport ${LARGURA_MOBILE}px (mobile)`
+              : 'Viewport completo (desktop)'}
           {zoom !== 100 && ` · zoom ${formatZoom(zoom)}`}
         </p>
         <p className="text-[11px] text-muted-foreground">

@@ -32,6 +32,7 @@ import {
 import { Edit2, Save, RotateCcw, Smartphone, Newspaper, ArrowUpDown, ArrowUp, ArrowDown, ImageOff, Trash2, Hash, Film, Clock, Download, AlertTriangle, Star, FileStack, FileImage, FileCode, FileText, FileVideo, Eye, MessageSquare, ExternalLink } from 'lucide-react'
 import { CalendarioKanban } from '@/components/calendario-kanban'
 import { MiniBrowser } from '@/components/mini-browser'
+import { proporcaoDoFormato, type ProporcaoFormato } from '@/lib/proporcoes'
 import { copiarCaminho } from '@/lib/copy-path'
 import { baixarEntradaComoJson } from '@/lib/export-entrada'
 import { sanitizarNomeArquivo } from '@/lib/utils-storage'
@@ -1007,9 +1008,9 @@ export function CalendarioCliente({
                     abre, nota e comenta antes de aprovar.
                   </p>
 
-                  <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
-                    {/* Coluna 1: lista de documentos + upload */}
-                    <div className="space-y-2">
+                  <div className="space-y-2">
+                    {/* Lista de documentos + upload */}
+                    <div>
                       {valorAtivoDocumentos(entradaAtiva).length > 0 ? (
                         <div className="max-h-[420px] space-y-2 overflow-y-auto rounded-lg border bg-muted/40 p-2">
                           {valorAtivoDocumentos(entradaAtiva).map((doc) => (
@@ -1082,17 +1083,21 @@ export function CalendarioCliente({
                       </div>
                     </div>
 
-                    {/* Coluna 2: prévia do documento selecionado */}
-                    <div className="min-w-0">
-                      {documentoPreview ? (
-                        <DocumentoPreview doc={documentoPreview} />
-                      ) : (
-                        <div className="flex h-[420px] items-center justify-center rounded-lg border border-dashed text-xs text-muted-foreground">
-                          Selecione um documento para visualizar.
-                        </div>
-                      )}
-                    </div>
                   </div>
+                </div>
+
+                {/* Prévia do documento — abaixo dos documentos da postagem e antes da nota */}
+                <div className="space-y-2">
+                  {documentoPreview ? (
+                    <DocumentoPreview
+                      doc={documentoPreview}
+                      proporcao={proporcaoDoFormato(valorAtivo(entradaAtiva, 'formato'))}
+                    />
+                  ) : (
+                    <div className="flex h-[200px] items-center justify-center rounded-lg border border-dashed text-xs text-muted-foreground">
+                      Selecione um documento para visualizar.
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-2">
@@ -1419,25 +1424,66 @@ function NotaEstrelas({
  * - html: mini navegador (componente `MiniBrowser`) — barra de URL, reload,
  *   zoom e toggle desktop/mobile. Scripts são executados para que o HTML
  *   apareça como no navegador real.
+ *
+ * A arte é exibida na proporção real da plataforma (4:5 para post/carrossel,
+ * 9:16 para reel/stories) e em escala 1:1 — sem distorcer e sem reduzir.
+ * A altura é limitada para caber na tela, com rolagem no excedente.
  */
-function DocumentoPreview({ doc }: { doc: DocumentoPost }) {
+function DocumentoPreview({ doc, proporcao }: { doc: DocumentoPost; proporcao: ProporcaoFormato | null }) {
+  // Escala 1:1 = a arte aparece no tamanho real. A altura maxima evita que
+  // um reel 9:16 (1080x1920) empurre o resto do dialogo para fora da tela.
+  const ALTURA_MAXIMA = 560
+
+  const larguraReal = proporcao?.largura ?? 1080
+  const alturaReal = proporcao?.altura ?? 1350
+
+  // Escala = menor entre "caber na largura disponivel" e "caber na altura".
+  // A arte nunca e ampliada acima de 1:1.
+  const escala = Math.min(1, ALTURA_MAXIMA / alturaReal)
+
+  const larguraExibida = Math.round(larguraReal * escala)
+  const alturaExibida = Math.round(alturaReal * escala)
+
   return (
     <div className="rounded-lg border bg-background p-3">
       <p className="mb-2 flex items-center gap-2 text-xs font-medium text-muted-foreground">
         {documentoIcone[doc.tipo]}
         Prévia de {doc.nome}
       </p>
-      {doc.tipo === 'mp4' ? (
-        <video src={doc.url} controls className="max-h-[420px] w-full rounded bg-black" />
-      ) : doc.tipo === 'html' ? (
-        <MiniBrowser src={doc.url} nome={doc.nome} />
+
+      {doc.tipo === 'html' ? (
+        <MiniBrowser src={doc.url} nome={doc.nome} proporcao={proporcao} />
       ) : (
-        <img
-          src={doc.url}
-          alt={`Prévia de ${doc.nome}`}
-          className="max-h-[420px] w-auto max-w-full rounded border bg-white object-contain"
-        />
+        <>
+          {/* Area da arte: fundo neutro para o "vazio" da plataforma ficar visivel. */}
+          <div className="flex justify-center overflow-auto rounded border bg-muted/40 p-2">
+            {doc.tipo === 'mp4' ? (
+              <video
+                src={doc.url}
+                controls
+                className="rounded bg-black"
+                style={{ width: larguraExibida, height: alturaExibida }}
+              />
+            ) : (
+              <img
+                src={doc.url}
+                alt={`Prévia de ${doc.nome}`}
+                className="rounded bg-white object-contain"
+                style={{ width: larguraExibida, height: alturaExibida }}
+              />
+            )}
+          </div>
+
+          {/* Rotulo do formato: deixa claro em que proporcao a arte sera publicada. */}
+          {proporcao && (
+            <p className="mt-2 text-[11px] text-muted-foreground">
+              {proporcao.rotulo} · exibido em {larguraExibida}x{alturaExibida}px (
+              {Math.round(escala * 100)}% do tamanho real)
+            </p>
+          )}
+        </>
       )}
+
       <a
         href={doc.url}
         target="_blank"
