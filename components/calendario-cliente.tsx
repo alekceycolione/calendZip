@@ -29,7 +29,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Edit2, Save, RotateCcw, Smartphone, Newspaper, ArrowUpDown, ArrowUp, ArrowDown, ImageOff, Trash2, Hash, Film, Clock, Download, AlertTriangle, Star, FileStack, FileImage, FileCode, FileText, FileVideo, Eye, MessageSquare, ExternalLink } from 'lucide-react'
+import { Edit2, Save, RotateCcw, Smartphone, Newspaper, ArrowUpDown, ArrowUp, ArrowDown, ImageOff, Trash2, Hash, Film, Clock, Download, AlertTriangle, Star, FileStack, FileImage, FileCode, FileText, FileVideo, Eye, MessageSquare, ExternalLink, ZoomIn, ZoomOut } from 'lucide-react'
 import { CalendarioKanban } from '@/components/calendario-kanban'
 import { MiniBrowser } from '@/components/mini-browser'
 import { proporcaoDoFormato, type ProporcaoFormato } from '@/lib/proporcoes'
@@ -1430,33 +1430,71 @@ function NotaEstrelas({
  * A altura é limitada para caber na tela, com rolagem no excedente.
  */
 function DocumentoPreview({ doc, proporcao }: { doc: DocumentoPost; proporcao: ProporcaoFormato | null }) {
-  // Escala 1:1 = a arte aparece no tamanho real. A altura maxima evita que
-  // um reel 9:16 (1080x1920) empurre o resto do dialogo para fora da tela.
+  // Altura maxima da arte visivel sem rolagem (o zoom multiplica por cima).
   const ALTURA_MAXIMA = 560
+  const NIVEIS_ZOOM = [50, 75, 100, 125] as const
+
+  const [zoom, setZoom] = useState(100)
 
   const larguraReal = proporcao?.largura ?? 1080
   const alturaReal = proporcao?.altura ?? 1350
 
-  // Escala = menor entre "caber na largura disponivel" e "caber na altura".
-  // A arte nunca e ampliada acima de 1:1.
-  const escala = Math.min(1, ALTURA_MAXIMA / alturaReal)
+  // Escala base: a arte inteira cabe na altura maxima, nunca ampliada acima
+  // de 1:1. O zoom do usuario multiplica por cima (50%-125%).
+  const escalaBase = Math.min(1, ALTURA_MAXIMA / alturaReal)
+  const escalaTotal = escalaBase * (zoom / 100)
 
-  const larguraExibida = Math.round(larguraReal * escala)
-  const alturaExibida = Math.round(alturaReal * escala)
+  const larguraExibida = Math.round(larguraReal * escalaTotal)
+  const alturaExibida = Math.round(alturaReal * escalaTotal)
+
+  const indiceZoom = NIVEIS_ZOOM.indexOf(zoom as (typeof NIVEIS_ZOOM)[number])
+  const mudarZoom = (direcao: -1 | 1) => {
+    const novo = indiceZoom + direcao
+    if (novo >= 0 && novo < NIVEIS_ZOOM.length) setZoom(NIVEIS_ZOOM[novo])
+  }
 
   return (
     <div className="rounded-lg border bg-background p-3">
-      <p className="mb-2 flex items-center gap-2 text-xs font-medium text-muted-foreground">
-        {documentoIcone[doc.tipo]}
-        Prévia de {doc.nome}
-      </p>
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <p className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+          {documentoIcone[doc.tipo]}
+          Prévia de {doc.nome}
+        </p>
+
+        {/* Zoom: a arte cresce/diminui; a area rola quando maior que o maximo */}
+        <div className="ml-auto flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => mudarZoom(-1)}
+            disabled={indiceZoom <= 0}
+            title="Diminuir zoom"
+            aria-label="Diminuir zoom da prévia"
+            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+          >
+            <ZoomOut className="size-3.5" />
+          </button>
+          <span className="w-10 text-center font-mono text-[11px] tabular-nums text-muted-foreground">
+            {zoom}%
+          </span>
+          <button
+            type="button"
+            onClick={() => mudarZoom(1)}
+            disabled={indiceZoom >= NIVEIS_ZOOM.length - 1}
+            title="Aumentar zoom"
+            aria-label="Aumentar zoom da prévia"
+            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+          >
+            <ZoomIn className="size-3.5" />
+          </button>
+        </div>
+      </div>
 
       {doc.tipo === 'html' ? (
         <MiniBrowser src={doc.url} nome={doc.nome} proporcao={proporcao} />
       ) : (
         <>
-          {/* Area da arte: fundo neutro para o "vazio" da plataforma ficar visivel. */}
-          <div className="flex justify-center overflow-auto rounded border bg-muted/40 p-2">
+          {/* Area da arte: fundo neutro; rola quando o zoom excede o maximo. */}
+          <div className="flex max-h-[560px] justify-center overflow-auto rounded border bg-muted/40 p-2">
             {doc.tipo === 'mp4' ? (
               <video
                 src={doc.url}
@@ -1478,7 +1516,7 @@ function DocumentoPreview({ doc, proporcao }: { doc: DocumentoPost; proporcao: P
           {proporcao && (
             <p className="mt-2 text-[11px] text-muted-foreground">
               {proporcao.rotulo} · exibido em {larguraExibida}x{alturaExibida}px (
-              {Math.round(escala * 100)}% do tamanho real)
+              {Math.round(escalaTotal * 100)}% do tamanho real)
             </p>
           )}
         </>

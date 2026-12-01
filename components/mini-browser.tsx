@@ -182,23 +182,30 @@ export function MiniBrowser({ src, nome, proporcao, className }: MiniBrowserProp
 
     const medir = () => {
       if (modo === 'formato' && proporcao) {
-        // Frame com a proporcao da plataforma, ajustado para caber na
-        // altura maxima (ou na largura disponivel, a que limitar primeiro).
+        // Frame com a proporcao da plataforma. O tamanho base cabe na altura
+        // maxima (ou na largura disponivel) e o zoom do usuario multiplica o
+        // frame inteiro — entao "dar zoom" aumenta o quadro visivelmente e a
+        // area rola quando ele ultrapassa o espaco.
         const avail = area.getBoundingClientRect()
         if (!avail.width) return
         const maxW = Math.max(120, avail.width - 16) // p-2 dos dois lados
-        const largura = Math.min(
+        const larguraBase = Math.min(
           maxW,
           (ALTURA_MAXIMA_PREVIEW * proporcao.largura) / proporcao.altura
         )
-        const altura = (largura * proporcao.altura) / proporcao.largura
+        const alturaBase = (larguraBase * proporcao.altura) / proporcao.largura
+        const largura = larguraBase * escala
+        const altura = alturaBase * escala
         setFrameSize({ largura, altura })
 
-        const vz = (largura / proporcao.largura) * escala
+        // O iframe mantem o viewport da plataforma (ex: 1080x1350) em px de
+        // layout e e escalado visualmente pelo zoom — a arte nunca reflowa,
+        // so muda de tamanho, como uma imagem.
+        const vz = largura / proporcao.largura
         setZoomVisual(vz)
         setIframeSize({
-          largura: `${largura / vz}px`,
-          altura: `${altura / vz}px`,
+          largura: `${proporcao.largura}px`,
+          altura: `${proporcao.altura}px`,
         })
         return
       }
@@ -347,7 +354,7 @@ export function MiniBrowser({ src, nome, proporcao, className }: MiniBrowserProp
       </div>
 
       {/* ---------- Área de visualização ---------- */}
-      <div ref={areaRef} className="flex justify-center overflow-hidden bg-muted/40 p-2">
+      <div ref={areaRef} className="flex justify-center overflow-auto bg-muted/40 p-2">
         <div
           ref={containerRef}
           className={cn(
