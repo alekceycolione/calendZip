@@ -4,6 +4,7 @@ import { getProfile } from '@/lib/auth'
 import { logout } from '@/app/actions/auth'
 import { Button } from '@/components/ui/button'
 import { CalendarDays, Users, FileSpreadsheet, Bell, LogOut, LayoutDashboard, Download, ImageDown, FileDown, Settings } from 'lucide-react'
+import { APP_VERSION_LABEL } from '@/lib/versao'
 
 export default async function DashboardLayout({
   children,
@@ -74,6 +75,9 @@ export default async function DashboardLayout({
         </nav>
 
         <div className="p-4 border-t border-border">
+          <p className="mb-3 px-2 text-[11px] text-muted-foreground/70 tabular-nums">
+            {APP_VERSION_LABEL}
+          </p>
           <div className="mb-3 px-2">
             <p className="text-sm font-medium text-card-foreground">{profile.nome}</p>
             <p className="text-xs text-muted-foreground">{profile.email}</p>
