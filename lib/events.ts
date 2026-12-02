@@ -10,7 +10,11 @@ export type TipoEvento =
   | 'usuario_excluido'
   | 'importar_xlsx'
   | 'entrada_reagendada'
+  | 'entrada_enviada_aprovacao'
   | 'entrada_aprovada'
+  | 'entrada_modificacoes_pedidas'
+  | 'entrada_publicada'
+  | 'entrada_status_alterado'
   | 'calendario_excluido'
   | 'entrada_excluida'
 

@@ -8,7 +8,7 @@ import { CalendarOff } from 'lucide-react'
 export default async function ClienteCalendarioPage({
   searchParams,
 }: {
-  searchParams: Promise<{ view?: string }>
+  searchParams: Promise<{ view?: string; entrada?: string }>
 }) {
   const params = await searchParams
   const view: ViewMode = params.view === 'kanban' ? 'kanban' : 'table'
@@ -51,6 +51,7 @@ export default async function ClienteCalendarioPage({
         entradas={calendario.entradas}
         calendarioId={calendario.id}
         viewMode={view}
+        entradaInicial={params.entrada}
       />
     </div>
   )

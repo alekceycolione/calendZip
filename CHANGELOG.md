@@ -3,6 +3,43 @@
 Documentação das mudanças feitas em sessão com Claude Code em **2026-07-07**.
 Stack: Next.js 16 (App Router) · React 19 · TypeScript · Tailwind 4 + shadcn/ui (base-ui) · Supabase (Auth + Postgres + Storage) · SheetJS · @react-pdf/renderer · @dnd-kit.
 
+## 🔁 Fluxo de aprovação e publicação
+
+### O que
+O status da postagem deixa de ser um `<select>` livre e passa a ser um **fluxo de estados fechado**: `planejado → aguardando_aprovacao → (aprovado → publicado | modificacoes_pedidas → aguardando_aprovacao)`. Cada passo é uma **ação explícita** com guarda no servidor, e os dois lados passam a ver **o que está esperando por eles**.
+
+### Por que
+- O `<select>` permitia publicar uma postagem que o cliente nunca aprovou
+- O cliente escrevia o pedido de alteração num campo e salvava — o status **não mudava**, então o admin não tinha como saber que havia um pedido
+- O status `alterado` existia desde a primeira migration e **nunca era setado**; a métrica "Ajustes Solicitados" do cliente ficava sempre em zero
+- Ninguém via "o que espera por mim": o kanban do admin é por **semana**, e os dashboards só contavam números
+
+### Mudanças
+- **Status:** entram `aguardando_aprovacao` e `modificacoes_pedidas`; sai `alterado` (migrado para `modificacoes_pedidas`)
+- **`lib/status.ts`** (novo): fonte única de status, labels, cores, matriz de transições e regra de edição
+- **Actions** (`app/actions/calendario.ts`): `enviarParaAprovacao`, `aprovarPostagem`, `solicitarAlteracoes`, `publicarPostagem` — cada uma valida papel e transição; `salvarAlteracoes` não aceita mais status no payload
+- **Regra de edição:** colocar o criativo na postagem é o que a leva para `aguardando_aprovacao` — criativo = `documentos` (png, svg, mp4, html) **e/ou** `imagens` (capa e carrossel); é o "gera HTML e coloca no sistema, deixando o item no status (aguardando aprovação)" do fluxo. Escrever/limpar o pedido de alteração move a postagem para `modificacoes_pedidas` (também a partir de `aprovado` — a aprovação é retirada); editar uma postagem `aprovado` devolve ela para `aguardando_aprovacao`. A regra é calculada sobre o **diff real** (campo tocado e revertido não conta)
+- **Campo `video_path` removido** (migration `0018`) — nunca foi usado (0 linhas preenchidas): sai do dialog, da tabela, do card do board, do export JSON e do tipo do banco. O vídeo agora entra como documento mp4 em `documentos`, que o cliente consegue abrir. `lib/copy-path.ts` (usado só para copiar o caminho do vídeo) foi deletado
+- **UI admin:** bloco "Fluxo de aprovação" no dialog (ações contextuais por status, grudado no topo enquanto o dialog é rolado), board por status (`?view=board`), cards e listas por etapa no dashboard — com o **nome do cliente** em cada postagem (o dashboard agrega todos os calendários)
+- **Deep link:** as postagens listadas no dashboard de fluxo abrem a postagem direto (`?entrada=<id>`, com `?id=<calendario>` para o admin_multi-cliente), em vez de só a listagem
+- **UI cliente:** botões "Aprovar postagem" e "Solicitar alterações" (saem o `<select>` de aprovação), seção "Aguardando você" e métricas por etapa no dashboard
+- **Auditoria:** eventos `entrada_enviada_aprovacao`, `entrada_modificacoes_pedidas`, `entrada_publicada`, `entrada_status_alterado`; `TIPO_EVENTO_LABELS` do histórico completa
+- **Guardas:** `salvarAlteracoes` passa a rejeitar usuário inativo e detecta violação do CHECK de status (migration 0016 não aplicada) com mensagem acionável
+- **Diff real:** `lib/valores.ts` (novo) — comparação por conteúdo usada pelo cliente e pelo servidor; sem isso, `documentos`/`imagens` (JSONB) eram comparados por referência e contavam como alteração sempre, o que derrubava o status de `aprovado` sem motivo
+- **Resiliência:** as actions de fluxo e o salvamento caem para o modo degradado se a migration 0015 não estiver aplicada, sem deixar o status apontar para um dado que não foi gravado
+- **Teste:** `scripts/test-fluxo-status.js` — 63 asserções sobre a matriz de transições, as ações por papel, as regras de edição do admin e do cliente, os rótulos e a comparação de valores (`node scripts/test-fluxo-status.js`)
+- **Export/backup/PDF:** status exportado pelo label, e os 7 mapas duplicados de status passam a usar `lib/status.ts`
+
+### Arquivos
+- `lib/status.ts` — novo
+- `supabase/migrations/0016_fluxo_aprovacao.sql` — novo
+- `components/board-fluxo.tsx` — novo
+- `components/calendario-cliente.tsx`, `components/calendario-view-toggle.tsx`, `components/kanban-card.tsx`, `components/backup-form.tsx`, `components/exportar-xlsx-client.tsx`, `components/pdf/backup-document.tsx`
+- `app/actions/calendario.ts`, `app/actions/admin.ts`, `lib/events.ts`, `lib/supabase/database.types.ts`, `lib/backup-completo.ts`
+- `app/(dashboard)/admin/page.tsx`, `app/(dashboard)/admin/alteracoes/page.tsx`, `app/(dashboard)/admin/calendarios/page.tsx`, `app/(dashboard)/cliente/page.tsx`
+- `app/api/calendario/export/route.ts`
+- `doc/FLUXO_APROVACAO.md` — novo · `doc/SPEC.md` §6 + ADR-05 · `doc/ARQUITETURA.md` §4/§5
+
 ## ✨ Kanban por semana (sessão de 2026-07-07, continuação)
 
 ### O que

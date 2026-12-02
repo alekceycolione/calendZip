@@ -9,10 +9,11 @@ import { getSelectedClienteServer } from '@/lib/utils-cliente.server'
 export default async function AdminCalendariosPage({
   searchParams,
 }: {
-  searchParams: Promise<{ id?: string; view?: string }>
+  searchParams: Promise<{ id?: string; view?: string; entrada?: string }>
 }) {
   const params = await searchParams
-  const view: ViewMode = params.view === 'kanban' ? 'kanban' : 'table'
+  const view: ViewMode =
+    params.view === 'kanban' ? 'kanban' : params.view === 'board' ? 'board' : 'table'
   const calendarios = await getCalendarioAdmin()
   const validIds = new Set(calendarios.map((c) => c.id))
 
@@ -69,7 +70,7 @@ export default async function AdminCalendariosPage({
                     Proprietário: {selectedCalendario.clientes?.nome || 'N/A'}
                   </p>
                 </div>
-                <CalendarioViewToggle value={view} />
+                <CalendarioViewToggle value={view} mostrarFluxo />
                 <ExcluirCalendarioButton
                   calendarioId={selectedCalendario.id}
                   titulo={selectedCalendario.titulo}
@@ -82,6 +83,7 @@ export default async function AdminCalendariosPage({
                 calendarioId={selectedCalendario.id}
                 isAdmin={true}
                 viewMode={view}
+                entradaInicial={params.entrada}
               />
             </div>
           ) : (

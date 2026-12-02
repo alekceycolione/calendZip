@@ -3,13 +3,13 @@
 import { useState } from 'react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { ImageOff, GripVertical, Clock, Film, Download, FileStack, Star } from 'lucide-react'
+import { ImageOff, GripVertical, Clock, Download, FileStack, Star } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import { formatarDataCurta, formatarHoraCurta } from '@/lib/utils-semana'
 import { coresPlataforma } from '@/lib/utils-plataforma'
-import { copiarCaminho } from '@/lib/copy-path'
 import { baixarEntradaComoJson } from '@/lib/export-entrada'
+import { badgeDe, labelDe } from '@/lib/status'
 
 export type KanbanCardEntrada = {
   id: string
@@ -20,19 +20,7 @@ export type KanbanCardEntrada = {
   plataforma: string | null
   status: string
   imagens: string[] | null
-  video_path?: string | null
   [key: string]: unknown
-}
-
-const STATUS_STYLES: Record<string, string> = {
-  planejado: 'bg-muted text-muted-foreground border-border',
-  alterado: 'bg-amber-500/15 text-amber-700 border-amber-500/30 dark:text-amber-400',
-  aprovado: 'bg-sky-500/15 text-sky-700 border-sky-500/30 dark:text-sky-400',
-  publicado: 'bg-emerald-500/15 text-emerald-700 border-emerald-500/30 dark:text-emerald-400',
-}
-
-function statusLabel(s: string): string {
-  return { planejado: 'Planejado', alterado: 'Alterado', aprovado: 'Aprovado', publicado: 'Publicado' }[s] || s
 }
 
 export function KanbanCard({
@@ -60,7 +48,7 @@ export function KanbanCard({
     opacity: isDragging ? 0.4 : 1,
   }
 
-  const statusClass = STATUS_STYLES[entrada.status] || STATUS_STYLES.planejado
+  const statusClass = badgeDe(entrada.status)
   const plataforma = coresPlataforma(entrada.plataforma)
 
   const documentos = Array.isArray(entrada.documentos)
@@ -152,28 +140,8 @@ export function KanbanCard({
               </Badge>
             )}
             <Badge variant="outline" className={cn('text-[10px] px-1.5 py-0', statusClass)}>
-              {statusLabel(entrada.status)}
+              {labelDe(entrada.status)}
             </Badge>
-            {entrada.video_path && (
-              <Badge
-                variant="outline"
-                render={
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      copiarCaminho(entrada.video_path!)
-                    }}
-                    aria-label="Copiar caminho do vídeo"
-                  />
-                }
-                className="text-[10px] px-1.5 py-0 gap-1 bg-violet-500/15 text-violet-700 border-violet-500/30 dark:text-violet-400 cursor-pointer hover:bg-violet-500/25 transition-colors"
-                title={`Clique para copiar o caminho: ${entrada.video_path}`}
-              >
-                <Film className="h-3 w-3" />
-                Vídeo
-              </Badge>
-            )}
             {totalDocumentos > 0 && (
               <Badge
                 variant="outline"

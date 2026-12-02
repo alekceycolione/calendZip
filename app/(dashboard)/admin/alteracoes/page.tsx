@@ -15,7 +15,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
-import { FileDown, History, Database, Download, FileSpreadsheet, UserPlus, UserMinus, Calendar, Building2, Upload } from 'lucide-react'
+import { FileDown, History, Database, Download, FileSpreadsheet, UserPlus, UserMinus, Calendar, Building2, Upload, Send, ThumbsUp, MessageSquare, CheckCircle2, Workflow } from 'lucide-react'
 
 const PAGE_SIZE = 20
 
@@ -43,6 +43,13 @@ const TIPO_EVENTO_LABELS: Record<string, { label: string; icon: typeof History; 
   usuario_excluido: { label: 'Usuário excluído', icon: UserMinus, color: 'bg-red-100 text-red-800 border-red-300' },
   importar_xlsx: { label: 'Importação XLSX', icon: FileSpreadsheet, color: 'bg-blue-100 text-blue-800 border-blue-300' },
   entrada_reagendada: { label: 'Reagendamento', icon: Calendar, color: 'bg-amber-100 text-amber-800 border-amber-300' },
+  entrada_enviada_aprovacao: { label: 'Enviada p/ aprovação', icon: Send, color: 'bg-amber-100 text-amber-800 border-amber-300' },
+  entrada_aprovada: { label: 'Aprovada pelo cliente', icon: ThumbsUp, color: 'bg-sky-100 text-sky-800 border-sky-300' },
+  entrada_modificacoes_pedidas: { label: 'Alteração pedida', icon: MessageSquare, color: 'bg-orange-100 text-orange-800 border-orange-300' },
+  entrada_publicada: { label: 'Publicada', icon: CheckCircle2, color: 'bg-emerald-100 text-emerald-800 border-emerald-300' },
+  entrada_status_alterado: { label: 'Status alterado', icon: Workflow, color: 'bg-slate-100 text-slate-800 border-slate-300' },
+  calendario_excluido: { label: 'Calendário excluído', icon: Calendar, color: 'bg-red-100 text-red-800 border-red-300' },
+  entrada_excluida: { label: 'Postagem excluída', icon: FileSpreadsheet, color: 'bg-red-100 text-red-800 border-red-300' },
 }
 
 function formatBytes(bytes: number): string {

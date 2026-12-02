@@ -4,8 +4,17 @@ import { revalidatePath } from 'next/cache'
 import { createClient, createAdminClient } from '@/lib/supabase/server'
 import { getProfile, requireCliente, requireAdmin } from '@/lib/auth'
 import { extrairPathStorage } from '@/lib/utils-storage'
-import { registrarEvento, registrarEventoAdmin } from '@/lib/events'
-import { ehColunaAusente } from '@/lib/supabase/erros'
+import { registrarEventoAdmin } from '@/lib/events'
+import type { TipoEvento } from '@/lib/events'
+import { ehColunaAusente, ehConstraintDeStatusViolada } from '@/lib/supabase/erros'
+import { valoresIguais } from '@/lib/valores'
+import {
+  labelDe,
+  statusAposEdicaoDoAdmin,
+  statusAposEdicaoDoCliente,
+  transicaoValida,
+  type StatusEntrada,
+} from '@/lib/status'
 import type { Database, DocumentoPost } from '@/lib/supabase/database.types'
 import type { AlteracaoComDetalhes } from '@/app/actions/admin'
 
@@ -97,6 +106,10 @@ export async function salvarAlteracoes(alteracoes: AlteracaoPayload[]) {
   const { user, profile } = await getProfile()
   const supabase = await createClient()
 
+  if (!profile.ativo) {
+    return { error: 'Usuário inativo.' }
+  }
+
   if (!alteracoes.length) {
     return { error: 'Nenhuma alteração para salvar.' }
   }
@@ -120,15 +133,10 @@ export async function salvarAlteracoes(alteracoes: AlteracaoPayload[]) {
     if (!atual) {
       return { error: `Entrada ${alt.id} não encontrada.` }
     }
-    if (profile.papel === 'cliente' && alt.campos.status) {
-      // Cliente só pode marcar como 'aprovado' (ou manter o status atual)
-      const statusEnviado = alt.campos.status as string
-      if (statusEnviado !== 'aprovado' && statusEnviado !== atual.status) {
-        return {
-          error: 'Cliente só pode alterar o status para "aprovado".',
-        }
-      }
-    }
+    // O status NÃO vem do payload: ele só muda por uma ação explícita do
+    // fluxo (enviar_para_aprovacao / aprovar / solicitar_alteracoes /
+    // publicar) ou pela regra do cliente em `statusAposEdicaoDoCliente`.
+    // Qualquer `status` enviado aqui é ignorado.
     if (alt.campos.nota !== undefined && alt.campos.nota !== null) {
       const nota = alt.campos.nota
       if (!Number.isInteger(nota) || nota < 1 || nota > 5) {
@@ -137,11 +145,70 @@ export async function salvarAlteracoes(alteracoes: AlteracaoPayload[]) {
     }
   }
 
+  // Diff real de cada entrada (só os campos que MUDARAM) + status derivado.
+  //
+  // O diff é calculado ANTES do write porque o status sai dele, e não do
+  // payload cru: um campo tocado e revertido não pode contar como alteração.
+  //
+  // O status nunca vem do payload:
+  //  - admin: colocar o criativo (`documentos`) na postagem é o que a leva
+  //    para `aguardando_aprovacao` (regra `statusAposEdicaoDoAdmin`); os
+  //    outros campos não mexem no status.
+  //  - cliente: a regra `statusAposEdicaoDoCliente` move a postagem para
+  //    `modificacoes_pedidas` quando ela escreve o pedido de alteração, e
+  //    devolve para `aguardando_aprovacao` quando edita uma postagem que
+  //    já estava aprovada.
+  const diffsPorEntrada = new Map<string, Record<string, { de: unknown; para: unknown }>>()
+  const statusPorEntrada = new Map<string, StatusEntrada>()
+  const camposFinaisPorEntrada = new Map<string, Record<string, unknown>>()
+
+  for (const alt of alteracoes) {
+    const atual = mapaAtuais.get(alt.id)!
+    const diff: Record<string, { de: unknown; para: unknown }> = {}
+    const valoresAlterados: Record<string, unknown> = {}
+
+    for (const [chave, valor] of Object.entries(alt.campos)) {
+      // O status é calculado (não vem do payload).
+      if (chave === 'status') continue
+      const de = atual[chave as keyof Entrada]
+      // Comparação por CONTEÚDO: `documentos`/`imagens` são JSONB e o `===`
+      // compararia só a referência — o array do banco e o do cliente são
+      // sempre referências diferentes, o que marcaria alteração fantasma
+      // (e derrubaria o status de `aprovado` sem motivo).
+      if (!valoresIguais(de, valor)) {
+        diff[chave] = { de, para: valor }
+        valoresAlterados[chave] = valor
+      }
+    }
+
+    const statusAtual = atual.status as StatusEntrada
+    const novoStatus =
+      profile.papel === 'cliente'
+        ? statusAposEdicaoDoCliente(statusAtual, valoresAlterados)
+        : statusAposEdicaoDoAdmin(statusAtual, valoresAlterados)
+
+    // O admin que reenvia o criativo resolveu o pedido do cliente: o texto
+    // é limpo para a próxima revisão começar do zero.
+    if (
+      profile.papel === 'admin' &&
+      statusAtual === 'modificacoes_pedidas' &&
+      novoStatus === 'aguardando_aprovacao' &&
+      valoresAlterados.modificacoes === undefined
+    ) {
+      diff.modificacoes = { de: atual.modificacoes, para: null }
+      valoresAlterados.modificacoes = null
+    }
+
+    diffsPorEntrada.set(alt.id, diff)
+    camposFinaisPorEntrada.set(alt.id, valoresAlterados)
+    statusPorEntrada.set(alt.id, novoStatus)
+  }
+
   // Prepara updates com updated_at
   const updates = alteracoes.map((alt) => {
     const atual = mapaAtuais.get(alt.id)!
-    const novoStatus =
-      alt.campos.status !== undefined ? alt.campos.status : atual.status
+    const novoStatus = statusPorEntrada.get(alt.id)!
+    const finais = camposFinaisPorEntrada.get(alt.id) ?? {}
 
     return {
       id: alt.id,
@@ -162,7 +229,6 @@ export async function salvarAlteracoes(alteracoes: AlteracaoPayload[]) {
       hashtags: alt.campos.hashtags !== undefined ? alt.campos.hashtags : atual.hashtags,
       status: novoStatus,
       imagens: alt.campos.imagens ?? atual.imagens,
-      video_path: alt.campos.video_path !== undefined ? alt.campos.video_path : atual.video_path,
       horario_sugerido:
         alt.campos.horario_sugerido !== undefined
           ? alt.campos.horario_sugerido
@@ -171,7 +237,11 @@ export async function salvarAlteracoes(alteracoes: AlteracaoPayload[]) {
         alt.campos.documentos !== undefined ? alt.campos.documentos : atual.documentos,
       nota: alt.campos.nota !== undefined ? alt.campos.nota : atual.nota,
       modificacoes:
-        alt.campos.modificacoes !== undefined ? alt.campos.modificacoes : atual.modificacoes,
+        finais.modificacoes !== undefined
+          ? (finais.modificacoes as string | null)
+          : alt.campos.modificacoes !== undefined
+            ? alt.campos.modificacoes
+            : atual.modificacoes,
       updated_at: new Date().toISOString(),
     }
   })
@@ -194,9 +264,31 @@ export async function salvarAlteracoes(alteracoes: AlteracaoPayload[]) {
 
     if (faltantes.length > 0) {
       camposIndisponiveis = [...faltantes]
-      const updatesSemNovos: UpdateSemRevisao[] = updates.map((u) => {
+
+      // O status foi derivado do diff, que inclui os campos que agora não
+      // podem ser gravados. Um campo que não foi salvo não pode virar status:
+      // a postagem ficaria em "Modificações pedidas" sem o pedido existir.
+      // Recalcula o status ignorando os campos indisponíveis.
+      for (const alt of alteracoes) {
+        const statusAtual = mapaAtuais.get(alt.id)!.status as StatusEntrada
+        const valoresSemIndisponiveis: Record<string, unknown> = {}
+        for (const [chave, valor] of Object.entries(
+          diffsPorEntrada.get(alt.id) ?? {}
+        )) {
+          if (camposIndisponiveis.includes(chave)) continue
+          valoresSemIndisponiveis[chave] = valor.para
+        }
+        statusPorEntrada.set(
+          alt.id,
+          profile.papel === 'cliente'
+            ? statusAposEdicaoDoCliente(statusAtual, valoresSemIndisponiveis)
+            : statusAposEdicaoDoAdmin(statusAtual, valoresSemIndisponiveis)
+        )
+      }
+
+      const updatesSemNovos: UpdateSemRevisao[] = updates.map((u, i) => {
         const { documentos, nota, modificacoes, ...resto } = u
-        return resto
+        return { ...resto, status: statusPorEntrada.get(alteracoes[i].id) ?? u.status } as UpdateSemRevisao
       })
 
       const retry = await supabase.from('entradas').upsert(updatesSemNovos)
@@ -212,6 +304,13 @@ export async function salvarAlteracoes(alteracoes: AlteracaoPayload[]) {
   }
 
   if (updateError) {
+    if (ehConstraintDeStatusViolada(updateError)) {
+      return {
+        error:
+          'A migration 0016 (fluxo de aprovação) ainda não foi aplicada no banco. ' +
+          'Aplique-a antes de usar o fluxo de aprovação.',
+      }
+    }
     return { error: 'Erro ao salvar alterações: ' + updateError.message }
   }
 
@@ -279,15 +378,20 @@ export async function salvarAlteracoes(alteracoes: AlteracaoPayload[]) {
 
   for (const alt of alteracoes) {
     const atual = mapaAtuais.get(alt.id)!
-    const diff: Record<string, { de: unknown; para: unknown }> = {}
+    // Diff já calculado antes do write (só campos que realmente mudaram).
+    const diff: Record<string, { de: unknown; para: unknown }> = {
+      ...(diffsPorEntrada.get(alt.id) ?? {}),
+    }
 
-    for (const [chave, valor] of Object.entries(alt.campos)) {
-      // Campos que não existem no banco não foram gravados — não entram no diff.
-      if (camposIndisponiveis.includes(chave)) continue
-      const de = atual[chave as keyof Entrada]
-      if (de !== valor) {
-        diff[chave] = { de, para: valor }
-      }
+    // Campos que não existem no banco não foram gravados — não entram no diff.
+    for (const indisponivel of camposIndisponiveis) {
+      delete diff[indisponivel]
+    }
+
+    // A mudança de status é parte da alteração e precisa aparecer no diff.
+    const statusNovo = statusPorEntrada.get(alt.id)
+    if (statusNovo && statusNovo !== atual.status) {
+      diff.status = { de: atual.status, para: statusNovo }
     }
 
     if (Object.keys(diff).length === 0) continue
@@ -321,31 +425,11 @@ export async function salvarAlteracoes(alteracoes: AlteracaoPayload[]) {
     if (notificacoesInserir.length > 0) {
       await supabaseAdmin.from('notificacoes').insert(notificacoesInserir)
     }
-
-    // Evento de sistema: cliente aprovou uma entrada.
-    // Útil para o admin ver no audit log sem precisar abrir o diff da entrada.
-    for (let i = 0; i < alteracoesInserir.length; i++) {
-      const inserida = alteracoesInserir[i]
-      if (inserida.diff.status?.para === 'aprovado') {
-        const entrada = mapaAtuais.get(inserida.entrada_id)
-        if (!entrada) continue
-        await registrarEvento({
-          tipo: 'entrada_aprovada',
-          descricao: `Postagem #${entrada.numero} "${entrada.tema || 'sem tema'}" aprovada por ${profile.nome}`,
-          usuarioId: user.id,
-          metadata: {
-            entrada_id: inserida.entrada_id,
-            calendario_id: entrada.calendario_id,
-            numero: entrada.numero,
-            data_post: entrada.data_post,
-            status_anterior: inserida.diff.status.de,
-          },
-        })
-      }
-    }
   }
 
+  revalidatePath('/cliente/calendario')
   revalidatePath('/cliente')
+  revalidatePath('/admin/calendarios')
   revalidatePath('/admin')
 
   const avisos: string[] = []
@@ -355,24 +439,418 @@ export async function salvarAlteracoes(alteracoes: AlteracaoPayload[]) {
     )
   }
 
-  return { success: true, salvas: alteracoesInserir.length, avisos }
-}
+  // Informa quando a edição moveu a postagem no fluxo — o status muda por
+  // regra (admin entrega o criativo / cliente pede alteração / cliente edita
+  // postagem aprovada), e o usuário precisa saber disso.
+  //
+  // A transição implícita também é registrada em `eventos`: é uma mudança de
+  // status real, mesmo sem action explícita.
+  const fluxo: string[] = []
+  const statusMovido = alteracoesInserir.filter((a) => a.diff.status)
+  for (const movida of statusMovido) {
+    const para = movida.diff.status!.para as StatusEntrada
+    const de = movida.diff.status!.de as StatusEntrada
+    if (de === para) continue
+    const entrada = mapaAtuais.get(movida.entrada_id)
+    const numero = entrada?.numero ?? ''
+    const tema = entrada?.tema || 'sem tema'
 
-export async function marcarPublicado(entradaId: string, publicado: boolean) {
-  await requireAdmin()
-  const supabase = await createClient()
+    // Entrega do criativo pelo admin é o evento "enviada para aprovação";
+    // os demais são mudanças de status genéricas.
+    const adminEntregouCriativo =
+      profile.papel === 'admin' && para === 'aguardando_aprovacao'
 
-  const { error } = await supabase
-    .from('entradas')
-    .update({ status: publicado ? 'publicado' : 'planejado' })
-    .eq('id', entradaId)
+    if (adminEntregouCriativo) {
+      // Só em `fluxo`: a UI mostra como sucesso, sem duplicar no aviso.
+      fluxo.push(`Postagem #${numero} enviada para aprovação.`)
+    } else {
+      avisos.push(
+        `Postagem #${numero}: status "${labelDe(de)}" → "${labelDe(para)}".`
+      )
+    }
 
-  if (error) {
-    return { error: error.message }
+    await registrarEventoAdmin({
+      tipo: adminEntregouCriativo
+        ? 'entrada_enviada_aprovacao'
+        : 'entrada_status_alterado',
+      descricao: adminEntregouCriativo
+        ? `Postagem #${numero} "${tema}" enviada para aprovação por ${profile.nome}`
+        : `Postagem #${numero} "${tema}" — status "${labelDe(de)}" → "${labelDe(para)}" por ${profile.nome}`,
+      usuarioId: user.id,
+      metadata: {
+        entrada_id: movida.entrada_id,
+        calendario_id: entrada?.calendario_id,
+        numero: entrada?.numero,
+        status_anterior: de,
+        status_novo: para,
+        origem: profile.papel === 'admin' ? 'entrega_criativo' : 'edicao_cliente',
+      },
+    })
   }
 
+  return { success: true, salvas: alteracoesInserir.length, avisos, fluxo }
+}
+
+// ---------------------------------------------------------------------------
+// Ações do fluxo de aprovação/publicação
+//
+// O status de uma postagem só muda por estas ações. Cada uma valida o papel
+// de quem chama e se a transição é permitida a partir do status atual
+// (matriz em `lib/status.ts`).
+// ---------------------------------------------------------------------------
+
+type ResultadoFluxo = { ok: true } | { error: string }
+
+/** Busca a entrada e devolve já com o status tipado. */
+async function buscarEntrada(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  entradaId: string
+): Promise<{ entrada: Entrada } | { error: string }> {
+  const { data, error } = await supabase
+    .from('entradas')
+    .select('*')
+    .eq('id', entradaId)
+    .maybeSingle()
+
+  if (error) {
+    return { error: 'Erro ao carregar a postagem: ' + error.message }
+  }
+  if (!data) {
+    return { error: 'Postagem não encontrada.' }
+  }
+  return { entrada: data as Entrada }
+}
+
+/**
+ * Grava a nova status da postagem e registra o histórico (diff) da mudança.
+ *
+ * O diff vai para `alteracoes` (auditoria por entrada) e dispara a mesma
+ * notificação best-effort de `salvarAlteracoes`.
+ */
+async function aplicarTransicaoStatus(
+  entrada: Entrada,
+  statusAnterior: StatusEntrada,
+  statusNovo: StatusEntrada,
+  usuarioId: string,
+  opcoes: {
+    campos?: Record<string, unknown>
+    evento: {
+      tipo: TipoEvento
+      descricao: string
+      metadata?: Record<string, unknown>
+    }
+  }
+): Promise<{ erro?: string }> {
+  const supabase = await createClient()
+  const campos = opcoes.campos ?? {}
+
+  const update: Record<string, unknown> = {
+    status: statusNovo,
+    updated_at: new Date().toISOString(),
+  }
+  for (const [chave, valor] of Object.entries(campos)) {
+    update[chave] = valor
+  }
+
+  let { error: updateError } = await supabase
+    .from('entradas')
+    .update(update as Database['public']['Tables']['entradas']['Update'])
+    .eq('id', entrada.id)
+
+  // Coluna ausente (migration 0015 não aplicada): o status é o essencial —
+  // grava só ele para não travar a ação de fluxo.
+  let camposSalvos = true
+  if (updateError && ehColunaAusente(updateError)) {
+    camposSalvos = false
+    const { error: retryError } = await supabase
+      .from('entradas')
+      .update({
+        status: statusNovo,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', entrada.id)
+    updateError = retryError ?? null
+    if (!updateError) {
+      console.warn(
+        '[aplicarTransicaoStatus] Migration 0015 ainda não aplicada no banco. Salvos só o status.'
+      )
+    }
+  }
+
+  if (updateError) {
+    if (ehConstraintDeStatusViolada(updateError)) {
+      return {
+        erro:
+          'A migration 0016 (fluxo de aprovação) ainda não foi aplicada no banco. ' +
+          'Aplique-a antes de usar o fluxo de aprovação.',
+      }
+    }
+    return { erro: 'Erro ao alterar o status: ' + updateError.message }
+  }
+
+  const diff: Record<string, { de: unknown; para: unknown }> = {}
+  const entradaComoRecord = entrada as unknown as Record<string, unknown>
+  // Campos que não foram gravados (coluna ausente) não entram no diff.
+  if (camposSalvos) {
+    for (const [chave, valor] of Object.entries(campos)) {
+      const de = entradaComoRecord[chave]
+      if (!valoresIguais(de, valor)) {
+        diff[chave] = { de, para: valor }
+      }
+    }
+  }
+  diff.status = { de: statusAnterior, para: statusNovo }
+
+  const supabaseAdmin = await createAdminClient()
+  const { data: alteracao, error: alteracaoError } = await supabaseAdmin
+    .from('alteracoes')
+    .insert({ entrada_id: entrada.id, usuario_id: usuarioId, diff })
+    .select('id')
+    .single()
+
+  if (alteracaoError) {
+    return { erro: 'Erro ao registrar histórico: ' + alteracaoError.message }
+  }
+
+  // Mesma tratagem best-effort de `salvarAlteracoes`.
+  await supabaseAdmin.from('notificacoes').insert({
+    alteracao_id: alteracao.id,
+    canal: 'email',
+    estado: 'pendente' as const,
+  })
+
+  // `registrarEventoAdmin` usa service role: a policy de `eventos` só
+  // permite INSERT para admin, e estas ações são executadas pelo CLIENTE
+  // tanto quanto pelo admin.
+  await registrarEventoAdmin({
+    tipo: opcoes.evento.tipo,
+    descricao: opcoes.evento.descricao,
+    usuarioId,
+    metadata: opcoes.evento.metadata ?? {},
+  })
+
+  return {}
+}
+
+/**
+ * Revalida as telas dos dois lados — o fluxo atravessa admin e cliente.
+ * Os paths são específicos: `revalidatePath('/admin')` só invalida a página
+ * `/admin`, não as rotas aninhadas como `/admin/calendarios`.
+ */
+function revalidarFluxo() {
+  revalidatePath('/admin/calendarios')
   revalidatePath('/admin')
-  return { success: true }
+  revalidatePath('/cliente/calendario')
+  revalidatePath('/cliente')
+}
+
+/**
+ * ALEKCEY entrega o criativo (HTML/artefatos) e manda a postagem para o
+ * cliente revisar. É o ponto de entrada do ciclo de aprovação.
+ */
+export async function enviarParaAprovacao(entradaId: string): Promise<ResultadoFluxo> {
+  const { user, profile } = await getProfile()
+  if (profile.papel !== 'admin' || !profile.ativo) {
+    return { error: 'Apenas o administrador envia postagens para aprovação.' }
+  }
+
+  const supabase = await createClient()
+  const resultado = await buscarEntrada(supabase, entradaId)
+  if ('error' in resultado) return resultado
+
+  const entrada = resultado.entrada
+  const statusAtual = entrada.status as StatusEntrada
+
+  if (!transicaoValida('enviar_para_aprovacao', statusAtual, 'admin')) {
+    return {
+      error: `Não é possível mandar para aprovação a partir de "${labelDe(statusAtual)}".`,
+    }
+  }
+
+  // Sem criativo o cliente não tem o que revisar.
+  const documentos = Array.isArray(entrada.documentos) ? entrada.documentos : []
+  if (documentos.length === 0) {
+    return {
+      error:
+        'Envie pelo menos um documento (o criativo) antes de mandar para aprovação.',
+    }
+  }
+
+  // O admin está entregando uma versão nova para o cliente revisar: qualquer
+  // pedido de alteração anterior ficou sem objeto (e sem virar ruído na
+  // revisão seguinte).
+  const { erro } = await aplicarTransicaoStatus(
+    entrada,
+    statusAtual,
+    'aguardando_aprovacao',
+    user.id,
+    {
+      campos: { modificacoes: null },
+      evento: {
+        tipo: 'entrada_enviada_aprovacao',
+        descricao: `Postagem #${entrada.numero} "${entrada.tema || 'sem tema'}" enviada para aprovação por ${profile.nome}`,
+        metadata: {
+          entrada_id: entrada.id,
+          calendario_id: entrada.calendario_id,
+          numero: entrada.numero,
+          status_anterior: statusAtual,
+        },
+      },
+    }
+  )
+
+  if (erro) return { error: erro }
+
+  revalidarFluxo()
+  return { ok: true }
+}
+
+/** CLIENTE aprova a postagem. Libera a publicação pelo admin. */
+export async function aprovarPostagem(entradaId: string): Promise<ResultadoFluxo> {
+  const { user, profile } = await getProfile()
+  if (profile.papel !== 'cliente' || !profile.ativo) {
+    return { error: 'Apenas o cliente aprova postagens.' }
+  }
+
+  const supabase = await createClient()
+  const resultado = await buscarEntrada(supabase, entradaId)
+  if ('error' in resultado) return resultado
+
+  const entrada = resultado.entrada
+  const statusAtual = entrada.status as StatusEntrada
+
+  if (!transicaoValida('aprovar', statusAtual, 'cliente')) {
+    return {
+      error: `Esta postagem não está aguardando aprovação (status atual: "${labelDe(statusAtual)}").`,
+    }
+  }
+
+  const { erro } = await aplicarTransicaoStatus(
+    entrada,
+    statusAtual,
+    'aprovado',
+    user.id,
+    {
+      evento: {
+        tipo: 'entrada_aprovada',
+        descricao: `Postagem #${entrada.numero} "${entrada.tema || 'sem tema'}" aprovada por ${profile.nome}`,
+        metadata: {
+          entrada_id: entrada.id,
+          calendario_id: entrada.calendario_id,
+          numero: entrada.numero,
+          status_anterior: statusAtual,
+        },
+      },
+    }
+  )
+
+  if (erro) return { error: erro }
+
+  revalidarFluxo()
+  return { ok: true }
+}
+
+/**
+ * CLIENTE escreve o que quer alterar. O pedido fica em `entradas.modificacoes`
+ * e a postagem vai para `modificacoes_pedidas`, aguardando o ALEKCEY corrigir.
+ */
+export async function solicitarAlteracoes(
+  entradaId: string,
+  texto: string
+): Promise<ResultadoFluxo> {
+  const { user, profile } = await getProfile()
+  if (profile.papel !== 'cliente' || !profile.ativo) {
+    return { error: 'Apenas o cliente solicita alterações.' }
+  }
+
+  const pedido = (texto ?? '').trim()
+  if (!pedido) {
+    return { error: 'Descreva o que você quer alterar antes de enviar.' }
+  }
+
+  const supabase = await createClient()
+  const resultado = await buscarEntrada(supabase, entradaId)
+  if ('error' in resultado) return resultado
+
+  const entrada = resultado.entrada
+  const statusAtual = entrada.status as StatusEntrada
+
+  if (!transicaoValida('solicitar_alteracoes', statusAtual, 'cliente')) {
+    return {
+      error: `Esta postagem não está aguardando aprovação (status atual: "${labelDe(statusAtual)}").`,
+    }
+  }
+
+  const { erro } = await aplicarTransicaoStatus(
+    entrada,
+    statusAtual,
+    'modificacoes_pedidas',
+    user.id,
+    {
+      campos: { modificacoes: pedido },
+      evento: {
+        tipo: 'entrada_modificacoes_pedidas',
+        descricao: `Postagem #${entrada.numero} "${entrada.tema || 'sem tema'}" — alteração solicitada por ${profile.nome}`,
+        metadata: {
+          entrada_id: entrada.id,
+          calendario_id: entrada.calendario_id,
+          numero: entrada.numero,
+          status_anterior: statusAtual,
+          pedido,
+        },
+      },
+    }
+  )
+
+  if (erro) return { error: erro }
+
+  revalidarFluxo()
+  return { ok: true }
+}
+
+/** ALEKCEY revisa e publica uma postagem já aprovada pelo cliente. */
+export async function publicarPostagem(entradaId: string): Promise<ResultadoFluxo> {
+  const { user, profile } = await getProfile()
+  if (profile.papel !== 'admin' || !profile.ativo) {
+    return { error: 'Apenas o administrador publica postagens.' }
+  }
+
+  const supabase = await createClient()
+  const resultado = await buscarEntrada(supabase, entradaId)
+  if ('error' in resultado) return resultado
+
+  const entrada = resultado.entrada
+  const statusAtual = entrada.status as StatusEntrada
+
+  if (!transicaoValida('publicar', statusAtual, 'admin')) {
+    return {
+      error: `Só é possível publicar uma postagem aprovada pelo cliente (status atual: "${labelDe(statusAtual)}").`,
+    }
+  }
+
+  const { erro } = await aplicarTransicaoStatus(
+    entrada,
+    statusAtual,
+    'publicado',
+    user.id,
+    {
+      evento: {
+        tipo: 'entrada_publicada',
+        descricao: `Postagem #${entrada.numero} "${entrada.tema || 'sem tema'}" publicada por ${profile.nome}`,
+        metadata: {
+          entrada_id: entrada.id,
+          calendario_id: entrada.calendario_id,
+          numero: entrada.numero,
+          status_anterior: statusAtual,
+        },
+      },
+    }
+  )
+
+  if (erro) return { error: erro }
+
+  revalidarFluxo()
+  return { ok: true }
 }
 
 function isValidDateStr(s: unknown): s is string {

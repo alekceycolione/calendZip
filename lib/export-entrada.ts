@@ -79,7 +79,6 @@ export function serializarEntradaParaJson(entrada: EntradaExportavel): string {
       cta: campoOuNull(entrada, 'cta'),
       compliance: campoOuNull(entrada, 'compliance'),
       hashtags: campoOuNull(entrada, 'hashtags'),
-      video_path: campoOuNull(entrada, 'video_path'),
       status: entrada.status,
       imagens: entrada.imagens ?? [],
       documentos: campoOuNull(entrada, 'documentos') ?? [],

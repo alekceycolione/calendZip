@@ -4,7 +4,7 @@ import { nomeArquivoBackup, formatarDataPtBr } from './utils-backup'
 import { sanitizarNomeArquivo } from './utils-storage'
 import { MIME_DOCUMENTO } from './documentos'
 import { ehColunaAusente } from './supabase/erros'
-import type { DocumentoPost } from './supabase/database.types'
+import type { DocumentoPost, StatusEntrada } from './supabase/database.types'
 
 const BUCKET = 'postagens'
 
@@ -61,7 +61,7 @@ export type ExportCompleto = {
     compliance: string | null
     hashtags: string | null
     horario_sugerido: string | null
-    status: 'planejado' | 'alterado' | 'aprovado' | 'publicado'
+    status: StatusEntrada
     imagens: string[]
     documentos: DocumentoPost[]
     nota: number | null

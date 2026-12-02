@@ -2,6 +2,7 @@ import { Document, Image, Page, Text, View, StyleSheet } from '@react-pdf/render
 import { formatarDataPtBr, formatarDataHoraPtBr } from '@/lib/utils-backup'
 import type { ImagemProcessada } from '@/lib/image-processor'
 import type { DocumentoPost } from '@/lib/supabase/database.types'
+import { labelDe, corPdfDe } from '@/lib/status'
 
 type Entrada = {
   id: string
@@ -446,16 +447,11 @@ function Footer({ texto }: { texto: string }) {
 }
 
 function statusLabel(status: string): string {
-  return { planejado: 'Planejado', alterado: 'Alterado', aprovado: 'Aprovado', publicado: 'Publicado' }[status] || status
+  return labelDe(status)
 }
 
 function statusColor(status: string): string {
-  return {
-    planejado: '#0891B2',
-    alterado: '#D97706',
-    aprovado: '#0284C7',
-    publicado: '#059669',
-  }[status] || C.textMuted
+  return corPdfDe(status)
 }
 
 function camposAlterados(diff: Record<string, { de: unknown; para: unknown }>): string {

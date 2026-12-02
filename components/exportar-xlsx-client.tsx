@@ -14,6 +14,7 @@ import { toast } from 'sonner'
 import { format, parseISO } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
 import { cn } from '@/lib/utils'
+import { labelDe } from '@/lib/status'
 import { setSelectedClienteClient } from '@/lib/utils-cliente'
 
 type Entrada = {
@@ -245,7 +246,7 @@ export function ExportarXlsxClient({
                         {isChecked && (
                           <Check className="h-3 w-3 text-primary" aria-hidden="true" />
                         )}
-                        {ent.status}
+                        {labelDe(ent.status)}
                       </span>
                     </td>
                   </tr>

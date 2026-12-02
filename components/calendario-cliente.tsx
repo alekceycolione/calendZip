@@ -6,6 +6,12 @@ import { format, parseISO } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
 import { toast } from 'sonner'
 import { salvarAlteracoes, excluirEntrada } from '@/app/actions/calendario'
+import {
+  enviarParaAprovacao,
+  aprovarPostagem,
+  solicitarAlteracoes,
+  publicarPostagem,
+} from '@/app/actions/calendario'
 import type { Database, DocumentoPost } from '@/lib/supabase/database.types'
 import { useRouter } from 'next/navigation'
 
@@ -29,14 +35,23 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Edit2, Save, RotateCcw, Smartphone, Newspaper, ArrowUpDown, ArrowUp, ArrowDown, ImageOff, Trash2, Hash, Film, Clock, Download, AlertTriangle, Star, FileStack, FileImage, FileCode, FileText, FileVideo, Eye, MessageSquare, ExternalLink, ZoomIn, ZoomOut } from 'lucide-react'
+import { Edit2, Save, RotateCcw, Smartphone, Newspaper, ArrowUpDown, ArrowUp, ArrowDown, ImageOff, Trash2, Hash, Clock, Download, AlertTriangle, Star, FileStack, FileImage, FileCode, FileText, FileVideo, Eye, MessageSquare, ExternalLink, ZoomIn, ZoomOut, Workflow, ThumbsUp } from 'lucide-react'
 import { CalendarioKanban } from '@/components/calendario-kanban'
+import { BoardFluxo } from '@/components/board-fluxo'
 import { MiniBrowser } from '@/components/mini-browser'
 import { proporcaoDoFormato, type ProporcaoFormato } from '@/lib/proporcoes'
-import { copiarCaminho } from '@/lib/copy-path'
 import { baixarEntradaComoJson } from '@/lib/export-entrada'
 import { sanitizarNomeArquivo } from '@/lib/utils-storage'
 import { mimeDoDocumento } from '@/lib/documentos'
+import { valoresIguais } from '@/lib/valores'
+import {
+  acoesDisponiveis,
+  badgeDe,
+  labelDe,
+  rotuloAcao,
+  STATUS_DICA,
+  type StatusEntrada,
+} from '@/lib/status'
 import { cn } from '@/lib/utils'
 
 type Entrada = Database['public']['Tables']['entradas']['Row']
@@ -45,13 +60,6 @@ const plataformaIcone: Record<string, React.ReactNode> = {
   '🟣 Instagram Feed': <Smartphone className="h-4 w-4" />,
   '📱 Stories': <Smartphone className="h-4 w-4" />,
   '🔵 LinkedIn': <Newspaper className="h-4 w-4" />,
-}
-
-const statusCor = {
-  planejado: 'bg-muted text-muted-foreground',
-  alterado: 'bg-amber-100 text-amber-800',
-  aprovado: 'bg-sky-100 text-sky-800',
-  publicado: 'bg-emerald-100 text-emerald-800',
 }
 
 const TIPOS_DOCUMENTO = ['png', 'svg', 'mp4', 'html'] as const
@@ -80,33 +88,6 @@ function formatarBytes(bytes: number | null | undefined): string {
 
 function novoIdDocumento(): string {
   return `doc_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
-}
-
-/**
- * Compara valores vindos do banco com valores em edição.
- * Arrays/objetos (imagens, documentos) são comparados por conteúdo — sem isso
- * toda linha apareceria como "alteração pendente" mesmo sem mudança real.
- * A stringify é estável (chaves ordenadas) para não depender da ordem das
- * chaves do JSONB.
- */
-function valoresIguais(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  if (a === null || a === undefined || b === null || b === undefined) return false
-  if (typeof a === 'object' && typeof b === 'object') {
-    return stringifyEstavel(a) === stringifyEstavel(b)
-  }
-  return false
-}
-
-function stringifyEstavel(valor: unknown): string {
-  if (valor === null || typeof valor !== 'object') return JSON.stringify(valor) ?? 'null'
-  if (Array.isArray(valor)) {
-    return `[${valor.map(stringifyEstavel).join(',')}]`
-  }
-  const chaves = Object.keys(valor as Record<string, unknown>).sort()
-  return `{${chaves
-    .map((k) => `${JSON.stringify(k)}:${stringifyEstavel((valor as Record<string, unknown>)[k])}`)
-    .join(',')}}`
 }
 
 function normalizarImagens(imagens: unknown): string[] {
@@ -147,11 +128,14 @@ export function CalendarioCliente({
   calendarioId,
   isAdmin = false,
   viewMode = 'table',
+  entradaInicial,
 }: {
   entradas: Entrada[]
   calendarioId: string
   isAdmin?: boolean
-  viewMode?: 'table' | 'kanban'
+  viewMode?: 'table' | 'kanban' | 'board'
+  /** Id da postagem a abrir direto no dialog (vem da URL `?entrada=`). */
+  entradaInicial?: string | null
 }) {
   const [edicoes, setEdicoes] = useState<Record<string, Partial<Entrada>>>({})
   const [entradaAtiva, setEntradaAtiva] = useState<Entrada | null>(null)
@@ -163,6 +147,22 @@ export function CalendarioCliente({
   const router = useRouter()
 
   const supabase = useMemo(() => createClient(), [])
+
+  // Abre a postagem indicada na URL (link vindo do dashboard de fluxo).
+  //
+  // O id já aberto fica guardado para o dialog não reabrir a cada
+  // `router.refresh()`. O ajuste acontece durante o render (e não num
+  // efeito) porque o efeito dispararia um render em cascata; o React
+  // re-renderiza na hora ao ver o estado divergente.
+  const [abertaPorUrl, setAbertaPorUrl] = useState<string | null>(null)
+  if (entradaInicial && entradaInicial !== abertaPorUrl) {
+    const alvo = entradas.find((e) => e.id === entradaInicial)
+    if (alvo) {
+      setAbertaPorUrl(entradaInicial)
+      setDocumentoPreview(null)
+      setEntradaAtiva(alvo)
+    }
+  }
 
   const valorAtivoImagens = (entrada: Entrada | null): string[] => {
     if (!entrada) return []
@@ -414,6 +414,11 @@ export function CalendarioCliente({
         setEntradaAtiva(null)
         router.refresh()
         toast.success(`${result.salvas} alteração(ões) salva(s)`)
+        // O salvamento pode ter movido a postagem no fluxo (ex.: o admin
+        // entregou o criativo → a postagem passa a esperar o cliente).
+        if (result.fluxo?.length) {
+          toast.success(result.fluxo.join(' '))
+        }
         if (result.avisos?.length) {
           toast.warning(result.avisos.join(' '))
         }
@@ -427,8 +432,138 @@ export function CalendarioCliente({
     }
   }
 
+  // ---------------------------------------------------------------
+  // Ações do fluxo de aprovação/publicação
+  // ---------------------------------------------------------------
+
+  /** Campos editados da postagem aberta (ainda não salvos). */
+  const camposPendentesAtivos = useMemo(() => {
+    if (!entradaAtiva) return {} as Partial<Entrada>
+    const achado = alteracoesPendentes.find(([id]) => id === entradaAtiva.id)
+    return (achado?.[1] as Partial<Entrada>) ?? {}
+  }, [alteracoesPendentes, entradaAtiva])
+
+  const temEdicaoPendente = Object.keys(camposPendentesAtivos).length > 0
+  const temEdicaoPendenteForaDoPedido = Object.keys(camposPendentesAtivos).some(
+    (campo) => campo !== 'modificacoes'
+  )
+
+  const statusAtivo = (entradaAtiva?.status ?? 'planejado') as StatusEntrada
+  const acoesAtivas = acoesDisponiveis(statusAtivo, isAdmin ? 'admin' : 'cliente')
+
+  /**
+   * Salva as alterações pendentes da postagem aberta (só ela).
+   * Usado antes das ações de fluxo: o admin costuma anexar o criativo e
+   * mandar para aprovação em um passo só.
+   */
+  const salvarPendenteDaAtiva = async (): Promise<boolean> => {
+    if (!entradaAtiva) return false
+    const entradaId = entradaAtiva.id
+    const pendente = alteracoesPendentes.find(([id]) => id === entradaId)
+    if (!pendente) return true
+
+    const result = await salvarAlteracoes([{ id: pendente[0], campos: pendente[1] }])
+    if (result.error) {
+      toast.error(result.error)
+      return false
+    }
+    // O rascunho já está no servidor — limpa para não continuar aparecendo
+    // como "alteração não salva" se a action seguinte falhar.
+    setEdicoes((prev) => {
+      const { [entradaId]: _descartado, ...resto } = prev
+      return resto
+    })
+    // Recarrega para a tela mostrar o que foi salvo (a tabela estava com os
+    // valores antigos e o trabalho parecia perdido).
+    router.refresh()
+    return true
+  }
+
+  const rodarAcaoFluxo = (
+    executar: () => Promise<{ ok: true } | { error: string }>,
+    mensagemSucesso: string,
+    opcoes: { salvarAntes?: boolean } = {}
+  ) => {
+    if (!entradaAtiva) return
+    const entradaId = entradaAtiva.id
+    startTransition(async () => {
+      if (opcoes.salvarAntes) {
+        const salvou = await salvarPendenteDaAtiva()
+        if (!salvou) return
+      }
+      const resultado = await executar()
+      if ('error' in resultado) {
+        toast.error(resultado.error)
+        // A action pode ter falhado DEPOIS do save (ou o save pode ter sido
+        // gravado) — recarrega para a tela não mostrar estado velho.
+        router.refresh()
+        return
+      }
+      // A ação persistiu o estado da postagem — descarta o rascunho local
+      // dela para não reaparecer como "alteração pendente".
+      setEdicoes((prev) => {
+        const { [entradaId]: _descartado, ...resto } = prev
+        return resto
+      })
+      setEntradaAtiva(null)
+      router.refresh()
+      toast.success(mensagemSucesso)
+    })
+  }
+
+  const handleEnviarParaAprovacao = () => {
+    if (!entradaAtiva) return
+    rodarAcaoFluxo(
+      () => enviarParaAprovacao(entradaAtiva.id),
+      'Postagem enviada para aprovação.',
+      { salvarAntes: true }
+    )
+  }
+
+  const handlePublicar = () => {
+    if (!entradaAtiva) return
+    rodarAcaoFluxo(
+      () => publicarPostagem(entradaAtiva.id),
+      'Postagem publicada.',
+      { salvarAntes: true }
+    )
+  }
+
+  const handleAprovar = () => {
+    if (!entradaAtiva) return
+    if (temEdicaoPendente) {
+      toast.error('Salve (ou descarte) as alterações antes de aprovar.')
+      return
+    }
+    rodarAcaoFluxo(
+      () => aprovarPostagem(entradaAtiva.id),
+      'Postagem aprovada. Falta o administrador publicar.'
+    )
+  }
+
+  const handleSolicitarAlteracoes = () => {
+    if (!entradaAtiva) return
+    if (temEdicaoPendenteForaDoPedido) {
+      toast.error('Salve as alterações dos campos antes de enviar o pedido.')
+      return
+    }
+    const pedido = valorAtivo(entradaAtiva, 'modificacoes')?.trim() ?? ''
+    if (!pedido) {
+      toast.error('Descreva o que você quer alterar antes de enviar.')
+      return
+    }
+    rodarAcaoFluxo(
+      () => solicitarAlteracoes(entradaAtiva.id, pedido),
+      'Pedido de alteração enviado.'
+    )
+  }
+
   const abrirEdicao = (entrada: Entrada | { id: string; numero: number; tema: string | null; data_post: string; plataforma: string | null; status: string; imagens: string[] | null }) => {
     const full = entrada as Entrada
+    // A prévia é da postagem aberta: trocar de postagem precisa limpá-la,
+    // senão o documento da postagem anterior fica na tela de uma postagem
+    // que nem tem documento.
+    setDocumentoPreview(null)
     setEntradaAtiva(full)
   }
 
@@ -465,7 +600,11 @@ export function CalendarioCliente({
         </div>
       )}
 
-      {viewMode === 'kanban' ? (
+      {viewMode === 'board' ? (
+        <div className="rounded-xl border bg-card shadow-sm p-4">
+          <BoardFluxo entradas={entradas} onCardClick={abrirEdicao} />
+        </div>
+      ) : viewMode === 'kanban' ? (
         <div className="rounded-xl border bg-card shadow-sm p-4">
           <CalendarioKanban entradas={entradas} onCardClick={abrirEdicao} isAdmin={isAdmin} />
         </div>
@@ -567,9 +706,6 @@ export function CalendarioCliente({
                     )}
                   </span>
                 </TableHead>
-                <TableHead className="w-24">
-                  <span className="flex items-center gap-1">Vídeo</span>
-                </TableHead>
                 <TableHead className="w-28">
                   <span className="flex items-center gap-1">
                     <FileStack className="h-3 w-3" />
@@ -630,25 +766,6 @@ export function CalendarioCliente({
                     </TableCell>
                     <TableCell>
                       {(() => {
-                        const videoPath = edicoes[entrada.id]?.video_path ?? entrada.video_path ?? null
-                        if (!videoPath) {
-                          return <span className="text-xs text-muted-foreground/60 italic">—</span>
-                        }
-                        return (
-                          <button
-                            type="button"
-                            onClick={() => copiarCaminho(videoPath)}
-                            className="inline-flex items-center gap-1 rounded-md border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-xs font-medium text-violet-700 hover:bg-violet-500/20 dark:text-violet-400 transition-colors cursor-pointer"
-                            title={`Clique para copiar: ${videoPath}`}
-                          >
-                            <Film className="h-3 w-3" />
-                            Vídeo
-                          </button>
-                        )
-                      })()}
-                    </TableCell>
-                    <TableCell>
-                      {(() => {
                         const docs =
                           edicoes[entrada.id]?.documentos ?? entrada.documentos ?? []
                         const nota =
@@ -705,8 +822,8 @@ export function CalendarioCliente({
                       })()}
                     </TableCell>
                     <TableCell>
-                      <Badge className={statusCor[entrada.status]} variant="secondary">
-                        {entrada.status}
+                      <Badge className={badgeDe(entrada.status)} variant="outline">
+                        {labelDe(entrada.status)}
                       </Badge>
                     </TableCell>
                     <TableCell>
@@ -754,6 +871,143 @@ export function CalendarioCliente({
 
           {entradaAtiva && (
             <div className="space-y-4 py-2">
+                {/* ------------------------------------------------------
+                    Fluxo de aprovação/publicação
+                    Fica no topo e grudado (sticky): a decisão da etapa é o
+                    que importa quando se abre a postagem, e o dialog é longo.
+                    ------------------------------------------------------ */}
+                <div className="sticky top-0 z-20 space-y-3 rounded-lg border bg-background p-3 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Label className="flex items-center gap-2">
+                      <Workflow className="h-4 w-4" />
+                      Fluxo de aprovação
+                    </Label>
+                    <Badge variant="outline" className={badgeDe(statusAtivo)}>
+                      {labelDe(statusAtivo)}
+                    </Badge>
+                  </div>
+
+                  <p className="text-[11px] text-muted-foreground">
+                    {STATUS_DICA[statusAtivo]}
+                  </p>
+
+                  {isAdmin ? (
+                    <div className="flex flex-wrap gap-2">
+                      {acoesAtivas.map((acao) => (
+                        <Button
+                          key={acao}
+                          variant={acao === 'publicar' ? 'default' : 'outline'}
+                          size="sm"
+                          onClick={
+                            acao === 'enviar_para_aprovacao'
+                              ? handleEnviarParaAprovacao
+                              : handlePublicar
+                          }
+                          disabled={isPending}
+                        >
+                          {rotuloAcao(acao, statusAtivo)}
+                        </Button>
+                      ))}
+                      {acoesAtivas.length === 0 && (
+                        <p className="text-[11px] text-muted-foreground">
+                          {statusAtivo === 'aguardando_aprovacao'
+                            ? 'Aguardando o cliente revisar esta postagem.'
+                            : statusAtivo === 'planejado'
+                              ? 'Anexe o criativo (png, svg, mp4 ou html) em Documentos e salve — a postagem passa a esperar a aprovação do cliente.'
+                              : 'Nenhuma ação disponível para o administrador neste momento.'}
+                        </p>
+                      )}
+                    </div>
+                  ) : acoesAtivas.length > 0 ? (
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap gap-2">
+                        {acoesAtivas.includes('aprovar') && (
+                          <Button
+                            size="sm"
+                            onClick={handleAprovar}
+                            disabled={isPending || temEdicaoPendente}
+                          >
+                            <ThumbsUp className="mr-2 h-4 w-4" />
+                            Aprovar postagem
+                          </Button>
+                        )}
+                        {acoesAtivas.includes('solicitar_alteracoes') && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={handleSolicitarAlteracoes}
+                            disabled={isPending || temEdicaoPendenteForaDoPedido}
+                          >
+                            <MessageSquare className="mr-2 h-4 w-4" />
+                            Solicitar alterações
+                          </Button>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        Antes de aprovar, abra os{' '}
+                        <span className="font-medium">documentos</span> da postagem e
+                        registre em{' '}
+                        <span className="font-medium">Modificações solicitadas</span> o que
+                        quiser mudar.
+                      </p>
+                      {temEdicaoPendente && (
+                        <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                          Salve ou descarte as alterações pendentes antes de aprovar ou
+                          solicitar mudanças.
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-muted-foreground">
+                      {statusAtivo === 'modificacoes_pedidas'
+                        ? 'Você pediu alteração e o administrador está corrigindo.'
+                        : statusAtivo === 'aprovado'
+                          ? 'Você já aprovou esta postagem. Falta o administrador publicar.'
+                          : statusAtivo === 'publicado'
+                            ? 'Esta postagem já foi publicada.'
+                            : 'O administrador ainda não entregou o criativo desta postagem.'}
+                    </p>
+                  )}
+                </div>
+
+                {isAdmin ? (
+                  /* O pedido do cliente é o que o admin precisa ler — não um
+                     campo que ele escreve. */
+                  <div className="space-y-2">
+                    <Label htmlFor="modificacoes" className="flex items-center gap-2">
+                      <MessageSquare className="h-4 w-4" />
+                      Modificações solicitadas pelo cliente
+                    </Label>
+                    <Textarea
+                      id="modificacoes"
+                      rows={4}
+                      readOnly
+                      value={valorAtivo(entradaAtiva, 'modificacoes')}
+                      placeholder="O cliente ainda não pediu alterações nesta postagem."
+                      className="bg-orange-500/5"
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <Label htmlFor="modificacoes" className="flex items-center gap-2">
+                      <MessageSquare className="h-4 w-4" />
+                      Modificações solicitadas
+                    </Label>
+                    <Textarea
+                      id="modificacoes"
+                      rows={4}
+                      value={valorAtivo(entradaAtiva, 'modificacoes')}
+                      onChange={(e) => alterarAtiva('modificacoes', e.target.value)}
+                      placeholder="O que você não gostou e o que quer trocar..."
+                      className="bg-orange-500/5"
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      Escreva aqui o que não aprovaria e use o botão{' '}
+                      <span className="font-medium">Solicitar alterações</span> no topo.
+                    </p>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div className="space-y-2">
                     <Label htmlFor="data_post">Data</Label>
@@ -978,27 +1232,6 @@ export function CalendarioCliente({
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="video_path" className="flex items-center gap-2">
-                    <Film className="h-4 w-4" />
-                    Vídeo (caminho local)
-                  </Label>
-                  <Input
-                      id="video_path"
-                      value={valorAtivo(entradaAtiva, 'video_path')}
-                      onValueChange={(v) => alterarAtiva('video_path', v)}
-                      placeholder="/Users/voce/Videos/reel-final.mp4"
-                      className="font-mono text-xs bg-indigo-500/5"
-                    />
-                  <p className="text-[11px] text-muted-foreground">
-                    Caminho absoluto do arquivo no seu computador. O app não faz upload do vídeo — só guarda a referência.
-                    {' '}
-                    <span className="text-muted-foreground/80">
-                      (Mac: arraste o arquivo aqui com <kbd className="px-1 rounded border bg-muted">⌥ Option</kbd> · Windows: <kbd className="px-1 rounded border bg-muted">Shift</kbd> + clique direito &gt; "Copiar como caminho")
-                    </span>
-                  </p>
-                </div>
-
-                <div className="space-y-2">
                   <Label className="flex items-center gap-2">
                     <FileStack className="h-4 w-4" />
                     Documentos da postagem
@@ -1113,71 +1346,6 @@ export function CalendarioCliente({
                     Avaliação geral do post, de 1 a 5.
                   </p>
                 </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="modificacoes" className="flex items-center gap-2">
-                    <MessageSquare className="h-4 w-4" />
-                    Modificações solicitadas
-                  </Label>
-                  <Textarea
-                    id="modificacoes"
-                    rows={4}
-                    value={valorAtivo(entradaAtiva, 'modificacoes')}
-                    onChange={(e) => alterarAtiva('modificacoes', e.target.value)}
-                    placeholder="O que você não gostou e o que quer trocar..."
-                    className="bg-orange-500/5"
-                  />
-                  <p className="text-[11px] text-muted-foreground">
-                    Escreva aqui o que não aprovaria. O admin recebe esse texto
-                    junto com o histórico de alterações.
-                  </p>
-                </div>
-
-                {isAdmin && (
-                  <div className="space-y-2">
-                    <Label htmlFor="status">Status da publicação</Label>
-                    <select
-                      id="status"
-                      className="flex h-10 w-full rounded-md border border-input bg-teal-500/5 px-3 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                      value={valorAtivo(entradaAtiva, 'status')}
-                      onChange={(e) => alterarAtiva('status', e.target.value)}
-                    >
-                      <option value="planejado">Planejado</option>
-                      <option value="alterado">Alterado</option>
-                      <option value="aprovado">Aprovado</option>
-                      <option value="publicado">Publicado</option>
-                    </select>
-                  </div>
-                )}
-
-                {!isAdmin && (
-                  <div className="space-y-2">
-                    <Label htmlFor="status">Aprovação do cliente</Label>
-                    <select
-                      id="status"
-                      className="flex h-10 w-full rounded-md border border-input bg-sky-500/5 px-3 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                      value={
-                        valorAtivo(entradaAtiva, 'status') === 'aprovado'
-                          ? 'aprovado'
-                          : 'pendente'
-                      }
-                      onChange={(e) =>
-                        alterarAtiva('status', e.target.value === 'aprovado' ? 'aprovado' : 'planejado')
-                      }
-                    >
-                      <option value="pendente">Pendente de aprovação</option>
-                      <option value="aprovado">Aprovado por mim</option>
-                    </select>
-                    <p className="text-[11px] text-muted-foreground">
-                      Antes de aprovar, abra os <span className="font-medium">documentos</span> da
-                      postagem e registre em <span className="font-medium">Modificações solicitadas</span>{' '}
-                      o que quiser mudar.
-                    </p>
-                    <p className="text-[11px] text-muted-foreground">
-                      Marque como aprovado para liberar a postagem para publicação.
-                    </p>
-                  </div>
-                )}
               </div>
           )}
 

@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx'
 import { createClient } from '@/lib/supabase/server'
 import { getProfile } from '@/lib/auth'
 import type { DocumentoPost } from '@/lib/supabase/database.types'
+import { labelDe } from '@/lib/status'
 
 export const dynamic = 'force-dynamic'
 
@@ -47,7 +48,7 @@ function buildXlsx(entradas: EntradaRow[]): ArrayBuffer {
     Documentos: (e.documentos ?? []).map((d) => d.nome).join(', '),
     Nota: e.nota ?? '',
     Modificações: e.modificacoes ?? '',
-    Status: e.status,
+    Status: labelDe(e.status),
   }))
 
   const ws = XLSX.utils.json_to_sheet(rows)

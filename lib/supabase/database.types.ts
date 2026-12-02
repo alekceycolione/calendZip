@@ -13,6 +13,17 @@ export type DocumentoPost = {
   nota: number | null
 }
 
+/**
+ * Status da postagem no fluxo de aprovação/publicação.
+ * Espelha o CHECK constraint `entradas_status_check` (migration 0016).
+ */
+export type StatusEntrada =
+  | 'planejado'
+  | 'aguardando_aprovacao'
+  | 'modificacoes_pedidas'
+  | 'aprovado'
+  | 'publicado'
+
 export type Database = {
   public: {
     Tables: {
@@ -118,10 +129,9 @@ export type Database = {
           briefing: string | null
           cta: string | null
           compliance: string | null
-          status: 'planejado' | 'alterado' | 'publicado' | 'aprovado'
+          status: StatusEntrada
           imagens: string[]
           hashtags: string | null
-          video_path: string | null
           horario_sugerido: string | null
           documentos: DocumentoPost[]
           nota: number | null
@@ -145,10 +155,9 @@ export type Database = {
           briefing?: string | null
           cta?: string | null
           compliance?: string | null
-          status?: 'planejado' | 'alterado' | 'publicado' | 'aprovado'
+          status?: StatusEntrada
           imagens?: string[]
           hashtags?: string | null
-          video_path?: string | null
           horario_sugerido?: string | null
           documentos?: DocumentoPost[]
           nota?: number | null
@@ -172,10 +181,9 @@ export type Database = {
           briefing?: string | null
           cta?: string | null
           compliance?: string | null
-          status?: 'planejado' | 'alterado' | 'publicado' | 'aprovado'
+          status?: StatusEntrada
           imagens?: string[]
           hashtags?: string | null
-          video_path?: string | null
           horario_sugerido?: string | null
           documentos?: DocumentoPost[]
           nota?: number | null

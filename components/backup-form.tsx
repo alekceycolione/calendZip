@@ -40,7 +40,9 @@ type Cliente = { id: string; nome: string }
 
 const STATUS_LABELS: Record<string, string> = {
   planejado: 'Planejadas',
-  alterado: 'Alteradas',
+  aguardando_aprovacao: 'Aguardando aprovação',
+  modificacoes_pedidas: 'Modificações pedidas',
+  aprovado: 'Aprovadas',
   publicado: 'Publicadas',
 }
 
