@@ -182,26 +182,24 @@ export function MiniBrowser({ src, nome, proporcao, className }: MiniBrowserProp
 
     const medir = () => {
       if (modo === 'formato' && proporcao) {
-        // Frame com a proporcao da plataforma. O tamanho base cabe na altura
-        // maxima (ou na largura disponivel) e o zoom do usuario multiplica o
-        // frame inteiro — entao "dar zoom" aumenta o quadro visivelmente e a
-        // area rola quando ele ultrapassa o espaco.
+        // Frame FIXO no formato da plataforma (ex: 448x560 para 4:5). O zoom
+        // do usuario amplia o CONTEUDO dentro do quadro — como o zoom de um
+        // navegador: em 125% a arte e maior que o quadro e a area rola para
+        // percorrer o resto; em 75% ela encolhe e e centralizada.
         const avail = area.getBoundingClientRect()
         if (!avail.width) return
         const maxW = Math.max(120, avail.width - 16) // p-2 dos dois lados
-        const larguraBase = Math.min(
+        const largura = Math.min(
           maxW,
           (ALTURA_MAXIMA_PREVIEW * proporcao.largura) / proporcao.altura
         )
-        const alturaBase = (larguraBase * proporcao.altura) / proporcao.largura
-        const largura = larguraBase * escala
-        const altura = alturaBase * escala
+        const altura = (largura * proporcao.altura) / proporcao.largura
         setFrameSize({ largura, altura })
 
-        // O iframe mantem o viewport da plataforma (ex: 1080x1350) em px de
-        // layout e e escalado visualmente pelo zoom — a arte nunca reflowa,
-        // so muda de tamanho, como uma imagem.
-        const vz = largura / proporcao.largura
+        // O iframe mantem o viewport da plataforma (1080x1350) em px de
+        // layout; o zoom visual = (frame * escala do usuario) / 1080 faz a
+        // arte ocupar frame*escala dentro do quadro.
+        const vz = (largura * escala) / proporcao.largura
         setZoomVisual(vz)
         setIframeSize({
           largura: `${proporcao.largura}px`,
@@ -358,7 +356,7 @@ export function MiniBrowser({ src, nome, proporcao, className }: MiniBrowserProp
         <div
           ref={containerRef}
           className={cn(
-            'relative overflow-hidden rounded-md border bg-white shadow-sm transition-all',
+            'relative overflow-auto rounded-md border bg-white shadow-sm transition-all',
             modo === 'desktop' ? 'w-full' : 'shrink-0'
           )}
           style={{
@@ -380,19 +378,22 @@ export function MiniBrowser({ src, nome, proporcao, className }: MiniBrowserProp
             `calc(100% / zoom)` resolveria contra a caixa JA escalada pelo
             `zoom` e o iframe colapsaria. Estrutura validada com Playwright.
           */}
-          <div
-            className="absolute inset-0"
-            style={{ zoom: zoomVisual }}
-          >
+          <div className="absolute inset-0">
             <iframe
               key={reloadKey}
               src={urlProxied}
               title={`Prévia de ${nome}`}
               sandbox="allow-scripts allow-same-origin"
-              className="block border-0"
+              className="block shrink-0 border-0"
               style={{
                 width: iframeSize.largura,
                 height: iframeSize.altura,
+                // Escala visual do conteudo. `transform` (e nao a propriedade
+                // CSS `zoom`) porque o zoom nao rasteriza o conteudo do
+                // iframe de forma confiavel dentro de um container flex —
+                // o transform escala o raster inteiro, centrado no quadro.
+                transform: `scale(${zoomVisual})`,
+                transformOrigin: 'top left',
               }}
             />
           </div>
@@ -403,7 +404,7 @@ export function MiniBrowser({ src, nome, proporcao, className }: MiniBrowserProp
       <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/60 px-2.5 py-1.5">
         <p className="text-[11px] text-muted-foreground">
           {modo === 'formato' && proporcao && frameSize
-            ? `Frame ${proporcao.largura}×${proporcao.altura} ajustado a ${Math.round(frameSize.largura)}×${Math.round(frameSize.altura)}px`
+            ? `Frame ${Math.round(frameSize.largura)}×${Math.round(frameSize.altura)}px (${proporcao.ratio})${zoom !== 100 ? ' · role para ver o resto' : ''}`
             : modo === 'mobile'
               ? `Viewport ${LARGURA_MOBILE}px (mobile)`
               : 'Viewport completo (desktop)'}
