@@ -531,13 +531,20 @@ export function CalendarioCliente({
 
   const handleAprovar = () => {
     if (!entradaAtiva) return
-    if (temEdicaoPendente) {
+    // O CLIENTE precisa ter as alterações salvas antes de aprovar: salvar um
+    // pedido de alteração levaria a postagem para "Modificações pedidas" e ela
+    // deixaria de estar "aguardando aprovação". O ADMIN salva o que estiver
+    // pendente (como nas outras ações do fluxo) e aprova em seguida.
+    if (!isAdmin && temEdicaoPendente) {
       toast.error('Salve (ou descarte) as alterações antes de aprovar.')
       return
     }
     rodarAcaoFluxo(
       () => aprovarPostagem(entradaAtiva.id),
-      'Postagem aprovada. Falta o administrador publicar.'
+      isAdmin
+        ? 'Postagem aprovada. Agora você pode publicar.'
+        : 'Postagem aprovada. Falta o administrador publicar.',
+      { salvarAntes: isAdmin }
     )
   }
 
@@ -896,12 +903,14 @@ export function CalendarioCliente({
                       {acoesAtivas.map((acao) => (
                         <Button
                           key={acao}
-                          variant={acao === 'publicar' ? 'default' : 'outline'}
+                          variant={acao === 'publicar' || acao === 'aprovar' ? 'default' : 'outline'}
                           size="sm"
                           onClick={
                             acao === 'enviar_para_aprovacao'
                               ? handleEnviarParaAprovacao
-                              : handlePublicar
+                              : acao === 'aprovar'
+                                ? handleAprovar
+                                : handlePublicar
                           }
                           disabled={isPending}
                         >
@@ -910,11 +919,9 @@ export function CalendarioCliente({
                       ))}
                       {acoesAtivas.length === 0 && (
                         <p className="text-[11px] text-muted-foreground">
-                          {statusAtivo === 'aguardando_aprovacao'
-                            ? 'Aguardando o cliente revisar esta postagem.'
-                            : statusAtivo === 'planejado'
-                              ? 'Anexe o criativo (png, svg, mp4 ou html) em Documentos e salve — a postagem passa a esperar a aprovação do cliente.'
-                              : 'Nenhuma ação disponível para o administrador neste momento.'}
+                          {statusAtivo === 'planejado'
+                            ? 'Anexe o criativo (png, svg, mp4 ou html) em Documentos e salve — a postagem passa a esperar a aprovação do cliente.'
+                            : 'Nenhuma ação disponível para o administrador neste momento.'}
                         </p>
                       )}
                     </div>

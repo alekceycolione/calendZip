@@ -3,6 +3,31 @@
 Documentação das mudanças feitas em sessão com Claude Code em **2026-07-07**.
 Stack: Next.js 16 (App Router) · React 19 · TypeScript · Tailwind 4 + shadcn/ui (base-ui) · Supabase (Auth + Postgres + Storage) · SheetJS · @react-pdf/renderer · @dnd-kit.
 
+## 🐛 Correção: o admin também pode aprovar (2026-12-04)
+
+### O que
+De **"Aguardando aprovação"**, o administrador não tinha **nenhuma** ação disponível
+— o post ficava travado esperando o cliente, e o dono do produto precisava trocar de
+conta para aprovar. Agora `aprovar` vale para os dois papéis.
+
+### Por que
+- `TRANSICOES` guardava um único `papel` por ação → `aprovar` era do cliente só
+- O admin ficava sem botão nenhum na etapa que mais precisa de um dono
+- A ação do admin salva as alterações pendentes antes de aprovar (igual a
+  "Enviar para aprovação" e "Publicar"), então dá para corrigir o texto e aprovar
+  em um passo só
+
+### Mudanças
+- **`lib/status.ts`**: `TRANSICOES[acao].papel` → `papeis: PapelFluxo[]`; `aprovar`
+  passa a aceitar `['cliente', 'admin']`
+- **`app/actions/calendario.ts`**: `aprovarPostagem` aceita admin e valida a
+  transição com o papel de quem chamou
+- **`components/calendario-cliente.tsx`**: o bloco do admin renderiza o botão
+  "Aprovar postagem"; para o admin as alterações pendentes são salvas antes de
+  aprovar (para o cliente continua bloqueado — salvar um pedido de alteração
+  levaria o post para "Modificações pedidas" e ele sairia de "Aguardando aprovação")
+- **Teste:** `scripts/test-fluxo-status.js` atualizado (68 asserções)
+
 ## 🔁 Fluxo de aprovação e publicação
 
 ### O que

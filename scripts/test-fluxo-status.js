@@ -94,8 +94,12 @@ function main() {
     !transicaoValida('aprovar', 'publicado', 'cliente'))
   ok('cliente NÃO aprova a partir de planejado',
     !transicaoValida('aprovar', 'planejado', 'cliente'))
-  ok('admin NÃO aprova',
-    !transicaoValida('aprovar', 'aguardando_aprovacao', 'admin'))
+  ok('admin também aprova a partir de aguardando_aprovacao',
+    transicaoValida('aprovar', 'aguardando_aprovacao', 'admin'))
+  ok('admin NÃO aprova a partir de publicado',
+    !transicaoValida('aprovar', 'publicado', 'admin'))
+  ok('admin NÃO aprova a partir de planejado',
+    !transicaoValida('aprovar', 'planejado', 'admin'))
 
   ok('cliente: aguardando_aprovacao → modificacoes_pedidas',
     transicaoValida('solicitar_alteracoes', 'aguardando_aprovacao', 'cliente'))
@@ -116,7 +120,7 @@ function main() {
   console.log('\n--- Ações disponíveis por status/papel ---')
   eq('admin em planejado (entrega o criativo e salva)', acoesDisponiveis('planejado', 'admin'), [])
   eq('admin em modificacoes_pedidas', acoesDisponiveis('modificacoes_pedidas', 'admin'), ['enviar_para_aprovacao'])
-  eq('admin em aguardando_aprovacao (aguarda o cliente)', acoesDisponiveis('aguardando_aprovacao', 'admin'), [])
+  eq('admin em aguardando_aprovacao (aprova por conta própria)', acoesDisponiveis('aguardando_aprovacao', 'admin'), ['aprovar'])
   eq('admin em aprovado', acoesDisponiveis('aprovado', 'admin'), ['publicar'])
   eq('admin em publicado', acoesDisponiveis('publicado', 'admin'), ['enviar_para_aprovacao'])
   eq('cliente em aguardando_aprovacao', acoesDisponiveis('aguardando_aprovacao', 'cliente'), ['aprovar', 'solicitar_alteracoes'])

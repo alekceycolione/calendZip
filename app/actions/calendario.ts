@@ -705,11 +705,15 @@ export async function enviarParaAprovacao(entradaId: string): Promise<ResultadoF
   return { ok: true }
 }
 
-/** CLIENTE aprova a postagem. Libera a publicação pelo admin. */
+/**
+ * A postagem é aprovada. Quem aprova é o CLIENTE — mas o ADMIN também pode:
+ * uma postagem em "aguardando aprovação" não tinha nenhuma ação disponível
+ * para o admin, e o dono do produto precisa aprovar sem trocar de conta.
+ */
 export async function aprovarPostagem(entradaId: string): Promise<ResultadoFluxo> {
   const { user, profile } = await getProfile()
-  if (profile.papel !== 'cliente' || !profile.ativo) {
-    return { error: 'Apenas o cliente aprova postagens.' }
+  if ((profile.papel !== 'cliente' && profile.papel !== 'admin') || !profile.ativo) {
+    return { error: 'Apenas o cliente ou o administrador aprova postagens.' }
   }
 
   const supabase = await createClient()
@@ -719,7 +723,7 @@ export async function aprovarPostagem(entradaId: string): Promise<ResultadoFluxo
   const entrada = resultado.entrada
   const statusAtual = entrada.status as StatusEntrada
 
-  if (!transicaoValida('aprovar', statusAtual, 'cliente')) {
+  if (!transicaoValida('aprovar', statusAtual, profile.papel)) {
     return {
       error: `Esta postagem não está aguardando aprovação (status atual: "${labelDe(statusAtual)}").`,
     }

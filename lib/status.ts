@@ -12,7 +12,7 @@
  *      ▼  ALEKCEY envia para aprovação
  *   [aguardando_aprovacao] ◄──────────────┐
  *      │                                    │
- *      ├── CLIENTE aprova ──► [aprovado]   │  ALEKCEY corrige e reenvia
+ *      ├── CLIENTE (ou ADMIN) aprova ─► [aprovado]   │  ALEKCEY corrige e reenvia
  *      │                        │          │  (ou reabre a revisão)
  *      │                        ▼          │
  *      │                   [publicado] ────┤
@@ -144,32 +144,37 @@ export const ROTULO_ACAO: Record<AcaoFluxo, string> = {
  * (documentos) na postagem já leva ela para `aguardando_aprovacao` — ver
  * `statusAposEdicaoDoAdmin`. A action existe para os casos em que o
  * criativo já está no lugar e só falta pedir a revisão.
+ *
+ * `aprovar` é do CLIENTE — mas o ADMIN também pode executar: uma postagem
+ * em "aguardando aprovação" não tinha NENHUMA ação para o admin, e o
+ * dono do produto precisava aprovar sem trocar de conta. O cliente segue
+ * podendo retirar a aprovação depois ("Solicitar alterações").
  */
 export const TRANSICOES: Record<
   AcaoFluxo,
-  { de: StatusEntrada[]; para: StatusEntrada; papel: PapelFluxo }
+  { de: StatusEntrada[]; para: StatusEntrada; papeis: PapelFluxo[] }
 > = {
   enviar_para_aprovacao: {
     de: ['modificacoes_pedidas', 'publicado'],
     para: 'aguardando_aprovacao',
-    papel: 'admin',
+    papeis: ['admin'],
   },
   aprovar: {
     de: ['aguardando_aprovacao'],
     para: 'aprovado',
-    papel: 'cliente',
+    papeis: ['cliente', 'admin'],
   },
   solicitar_alteracoes: {
     // A aprovação pode ser retirada: o cliente escreve o que quer mudar numa
     // postagem já aprovada e ela volta para a fila de correção.
     de: ['aguardando_aprovacao', 'aprovado'],
     para: 'modificacoes_pedidas',
-    papel: 'cliente',
+    papeis: ['cliente'],
   },
   publicar: {
     de: ['aprovado'],
     para: 'publicado',
-    papel: 'admin',
+    papeis: ['admin'],
   },
 }
 
@@ -179,7 +184,7 @@ export function transicaoValida(
   papel: PapelFluxo
 ): boolean {
   const t = TRANSICOES[acao]
-  return t.papel === papel && t.de.includes(de)
+  return t.papeis.includes(papel) && t.de.includes(de)
 }
 
 /** Ações que o papel informado pode executar a partir do status informado. */
