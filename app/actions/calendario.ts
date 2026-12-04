@@ -735,6 +735,11 @@ export async function aprovarPostagem(entradaId: string): Promise<ResultadoFluxo
     'aprovado',
     user.id,
     {
+      // Aprovar descarta qualquer pedido de alteração em aberto: não se
+      // aprova e pede mudança ao mesmo tempo. Sem isso, um texto de
+      // "Modificações solicitadas" sobreviveria à aprovação e voltaria a
+      // aparecer no pedido para o admin corrigir.
+      campos: { modificacoes: null },
       evento: {
         tipo: 'entrada_aprovada',
         descricao: `Postagem #${entrada.numero} "${entrada.tema || 'sem tema'}" aprovada por ${profile.nome}`,

@@ -32,6 +32,11 @@ conta para aprovar. Agora `aprovar` vale para os dois papéis.
   "Aguardando aprovação". Agora separa os dois caminhos ("para aprovar, não
   precisa escrever nada; para pedir mudança, escreva e use Solicitar
   alterações"). A descrição de "Documentos da postagem" foi ajustada junto
+- **"Aprovar postagem" nunca mais é bloqueado**: as alterações pendentes são
+  salvas antes de aprovar (nota, texto etc.) e o texto de "Modificações
+  solicitadas" é **descartado** — aprovar significa não ter pedido em aberto.
+  O servidor limpa `entradas.modificacoes` na transição, para nenhum pedido
+  sobreviver à aprovação. O aviso na UI diz o que vai acontecer
 - **Lint**: `app/actions/admin.ts` — `calError` agora é `const` (o `let` era
   desnecessário; `calendario` continua mutável porque é reatribuído quando o
   calendário é criado no import). `npm run lint` fecha em 0 erros

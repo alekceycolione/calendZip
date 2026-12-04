@@ -443,10 +443,11 @@ export function CalendarioCliente({
     return (achado?.[1] as Partial<Entrada>) ?? {}
   }, [alteracoesPendentes, entradaAtiva])
 
-  const temEdicaoPendente = Object.keys(camposPendentesAtivos).length > 0
   const temEdicaoPendenteForaDoPedido = Object.keys(camposPendentesAtivos).some(
     (campo) => campo !== 'modificacoes'
   )
+  /** Há texto em "Modificações solicitadas" ainda não salvo (é descartado ao aprovar). */
+  const temPedidoPendente = Object.keys(camposPendentesAtivos).includes('modificacoes')
 
   const statusAtivo = (entradaAtiva?.status ?? 'planejado') as StatusEntrada
   const acoesAtivas = acoesDisponiveis(statusAtivo, isAdmin ? 'admin' : 'cliente')
@@ -455,14 +456,30 @@ export function CalendarioCliente({
    * Salva as alterações pendentes da postagem aberta (só ela).
    * Usado antes das ações de fluxo: o admin costuma anexar o criativo e
    * mandar para aprovação em um passo só.
+   *
+   * `omitir` tira campos do payload. O "Aprovar postagem" usa para não
+   * salvar o texto de "Modificações solicitadas": salvar esse texto levaria
+   * a postagem para "Modificações pedidas" e ela sairia de "Aguardando
+   * aprovação" — o pedido é descartado, não enviado.
    */
-  const salvarPendenteDaAtiva = async (): Promise<boolean> => {
+  const salvarPendenteDaAtiva = async (
+    omitir?: (campo: string) => boolean
+  ): Promise<boolean> => {
     if (!entradaAtiva) return false
     const entradaId = entradaAtiva.id
     const pendente = alteracoesPendentes.find(([id]) => id === entradaId)
     if (!pendente) return true
 
-    const result = await salvarAlteracoes([{ id: pendente[0], campos: pendente[1] }])
+    const campos = omitir
+      ? (Object.fromEntries(
+          Object.entries(pendente[1]).filter(([campo]) => !omitir(campo))
+        ) as Partial<Entrada>)
+      : pendente[1]
+
+    // Só havia o que foi omitido — não há nada para salvar.
+    if (Object.keys(campos).length === 0) return true
+
+    const result = await salvarAlteracoes([{ id: pendente[0], campos }])
     if (result.error) {
       toast.error(result.error)
       return false
@@ -482,13 +499,17 @@ export function CalendarioCliente({
   const rodarAcaoFluxo = (
     executar: () => Promise<{ ok: true } | { error: string }>,
     mensagemSucesso: string,
-    opcoes: { salvarAntes?: boolean } = {}
+    opcoes: {
+      salvarAntes?: boolean
+      /** Campos que não devem ser salvos antes da ação. */
+      omitirAoSalvar?: (campo: string) => boolean
+    } = {}
   ) => {
     if (!entradaAtiva) return
     const entradaId = entradaAtiva.id
     startTransition(async () => {
       if (opcoes.salvarAntes) {
-        const salvou = await salvarPendenteDaAtiva()
+        const salvou = await salvarPendenteDaAtiva(opcoes.omitirAoSalvar)
         if (!salvou) return
       }
       const resultado = await executar()
@@ -531,20 +552,21 @@ export function CalendarioCliente({
 
   const handleAprovar = () => {
     if (!entradaAtiva) return
-    // O CLIENTE precisa ter as alterações salvas antes de aprovar: salvar um
-    // pedido de alteração levaria a postagem para "Modificações pedidas" e ela
-    // deixaria de estar "aguardando aprovação". O ADMIN salva o que estiver
-    // pendente (como nas outras ações do fluxo) e aprova em seguida.
-    if (!isAdmin && temEdicaoPendente) {
-      toast.error('Salve (ou descarte) as alterações antes de aprovar.')
-      return
-    }
+    // Aprovar nunca é bloqueado por alteração não salva: as mudanças pendentes
+    // são salvas antes (nota, texto etc.). O texto de "Modificações
+    // solicitadas" é a ÚNICA exceção — ele é descartado, porque salvo ele
+    // levaria a postagem para "Modificações pedidas" e ela sairia de
+    // "Aguardando aprovação". Aprovar significa aprovar: não há pedido em
+    // aberto.
     rodarAcaoFluxo(
       () => aprovarPostagem(entradaAtiva.id),
       isAdmin
         ? 'Postagem aprovada. Agora você pode publicar.'
         : 'Postagem aprovada. Falta o administrador publicar.',
-      { salvarAntes: isAdmin }
+      {
+        salvarAntes: true,
+        omitirAoSalvar: (campo) => campo === 'modificacoes',
+      }
     )
   }
 
@@ -932,7 +954,7 @@ export function CalendarioCliente({
                           <Button
                             size="sm"
                             onClick={handleAprovar}
-                            disabled={isPending || temEdicaoPendente}
+                            disabled={isPending}
                           >
                             <ThumbsUp className="mr-2 h-4 w-4" />
                             Aprovar postagem
@@ -958,10 +980,17 @@ export function CalendarioCliente({
                         <span className="font-medium">Modificações solicitadas</span> e
                         use <span className="font-medium">Solicitar alterações</span>.
                       </p>
-                      {temEdicaoPendente && (
+                      {temEdicaoPendenteForaDoPedido && (
                         <p className="text-[11px] text-amber-700 dark:text-amber-400">
-                          Há alterações não salvas. Salve-as (ou descarte) antes de
-                          aprovar ou solicitar mudanças.
+                          Há alterações não salvas nos campos da postagem. Salve-as (ou
+                          descarte) para poder solicitar alterações.
+                        </p>
+                      )}
+                      {temPedidoPendente && (
+                        <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                          O texto em <span className="font-medium">Modificações
+                          solicitadas</span> será descartado ao aprovar — aprovar
+                          significa não ter pedido de alteração em aberto.
                         </p>
                       )}
                     </div>
