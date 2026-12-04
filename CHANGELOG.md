@@ -40,6 +40,12 @@ conta para aprovar. Agora `aprovar` vale para os dois papéis.
 - **Lint**: `app/actions/admin.ts` — `calError` agora é `const` (o `let` era
   desnecessário; `calendario` continua mutável porque é reatribuído quando o
   calendário é criado no import). `npm run lint` fecha em 0 erros
+- **Error boundary**: novos `app/error.tsx` e `app/global-error.tsx`. O projeto
+  **não tinha nenhum** — qualquer exceção renderizava a tela em branco do Next.js
+  ("o app caiu") sem caminho para voltar. Agora a tela mostra "Algo quebrou nesta
+  tela", o código do erro e o botão "Recarregar a página". O caso mais comum é o
+  deploy: a aba fica aberta com o bundle antigo, o clique manda para uma Server
+  Action que não existe mais no servidor novo e a tela morre — recarregar resolve
 - **Teste:** `scripts/test-fluxo-status.js` atualizado (68 asserções)
 
 ## 🔁 Fluxo de aprovação e publicação
