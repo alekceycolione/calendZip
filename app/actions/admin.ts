@@ -573,7 +573,7 @@ export async function importarCalendario(
 
   // Busca o calendário do cliente. Se não existir, cria um automaticamente
   // para evitar que o admin precise criar manualmente antes de importar.
-  let { data: calendario, error: calError } = await supabase
+  const { data: calendarioEncontrado, error: calError } = await supabase
     .from('calendarios')
     .select('id')
     .eq('cliente_id', clienteId)
@@ -585,6 +585,9 @@ export async function importarCalendario(
       erros: [`Erro ao buscar calendário do cliente: ${calError.message}`],
     }
   }
+
+  // `calendario` é reatribuído abaixo, quando o calendário ainda não existe.
+  let calendario = calendarioEncontrado
 
   if (!calendario) {
     // Verifica se o cliente existe antes de criar o calendário

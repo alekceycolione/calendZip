@@ -951,16 +951,17 @@ export function CalendarioCliente({
                         )}
                       </div>
                       <p className="text-[11px] text-muted-foreground">
-                        Antes de aprovar, abra os{' '}
-                        <span className="font-medium">documentos</span> da postagem e
-                        registre em{' '}
-                        <span className="font-medium">Modificações solicitadas</span> o que
-                        quiser mudar.
+                        Para <span className="font-medium">aprovar</span>, não precisa
+                        escrever nada: clique em{' '}
+                        <span className="font-medium">Aprovar postagem</span>. Se quiser
+                        mudanças, escreva em{' '}
+                        <span className="font-medium">Modificações solicitadas</span> e
+                        use <span className="font-medium">Solicitar alterações</span>.
                       </p>
                       {temEdicaoPendente && (
                         <p className="text-[11px] text-amber-700 dark:text-amber-400">
-                          Salve ou descarte as alterações pendentes antes de aprovar ou
-                          solicitar mudanças.
+                          Há alterações não salvas. Salve-as (ou descarte) antes de
+                          aprovar ou solicitar mudanças.
                         </p>
                       )}
                     </div>
@@ -1245,7 +1246,7 @@ export function CalendarioCliente({
                   </Label>
                   <p className="text-[11px] text-muted-foreground">
                     Arquivos finais para o cliente revisar (png, svg, mp4, html). O cliente
-                    abre, nota e comenta antes de aprovar.
+                    abre, nota e decide se aprova ou pede alteração.
                   </p>
 
                   <div className="space-y-2">

@@ -26,6 +26,15 @@ conta para aprovar. Agora `aprovar` vale para os dois papéis.
   "Aprovar postagem"; para o admin as alterações pendentes são salvas antes de
   aprovar (para o cliente continua bloqueado — salvar um pedido de alteração
   levaria o post para "Modificações pedidas" e ele sairia de "Aguardando aprovação")
+- **Texto do fluxo no dialog do cliente**: a dica mandava o cliente
+  "registrar em Modificações solicitadas o que quiser mudar" *antes de aprovar* —
+  escrever nesse campo trava o botão de aprovar e, se for salvo, tira o post de
+  "Aguardando aprovação". Agora separa os dois caminhos ("para aprovar, não
+  precisa escrever nada; para pedir mudança, escreva e use Solicitar
+  alterações"). A descrição de "Documentos da postagem" foi ajustada junto
+- **Lint**: `app/actions/admin.ts` — `calError` agora é `const` (o `let` era
+  desnecessário; `calendario` continua mutável porque é reatribuído quando o
+  calendário é criado no import). `npm run lint` fecha em 0 erros
 - **Teste:** `scripts/test-fluxo-status.js` atualizado (68 asserções)
 
 ## 🔁 Fluxo de aprovação e publicação
